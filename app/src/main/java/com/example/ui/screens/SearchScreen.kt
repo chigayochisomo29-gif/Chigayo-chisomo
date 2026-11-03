@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,351 +20,535 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.components.ArtistCard
-import com.example.ui.components.GlassBox
-import com.example.ui.components.SongRowItem
-import com.example.ui.theme.*
+import com.example.data.model.Song
+import com.example.ui.components.CoverArtwork
+import com.example.ui.components.VerifiedBadge
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ZestAmber
+import com.example.ui.theme.ZestBluePrimary
+import com.example.ui.theme.ZestOrange
 import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Dedicated SearchBar component that allows users to filter local music by song title or artist name.
+ */
+@Composable
+fun SearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Filter local music by title or artist..."
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("search_bar"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+        tonalElevation = 2.dp
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("search_text_field"),
+            placeholder = {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Search Icon",
+                    tint = ZestOrange,
+                    modifier = Modifier.size(22.dp)
+                )
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = onClearQuery,
+                        modifier = Modifier.testTag("clear_search_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear Search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = ZestOrange,
+                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent
+            ),
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+}
+
+enum class MusicFilterSource(val label: String) {
+    ALL_LOCAL("All Local Music"),
+    OFFLINE_DOWNLOADS("Offline Downloads"),
+    LIKED_SONGS("Liked Songs")
+}
+
 @Composable
 fun SearchScreen(
     viewModel: ZestViewModel,
     modifier: Modifier = Modifier
 ) {
-    val searchQuery by viewModel.searchQuery.collectAsState()
-    val selectedFilter by viewModel.selectedSearchFilter.collectAsState()
-    val songs by viewModel.songs.collectAsState()
-    val artists by viewModel.artists.collectAsState()
-    val playlists by viewModel.userPlaylists.collectAsState()
-    val currentPlayingSong by viewModel.currentPlayingSong.collectAsState()
+    BackHandler {
+        viewModel.navigateTo(Screen.Home)
+    }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedSource by remember { mutableStateOf(MusicFilterSource.ALL_LOCAL) }
+    var selectedGenre by remember { mutableStateOf("All") }
+
+    val allSongs by viewModel.approvedSongs.collectAsState()
+    val likedSongs by viewModel.likedSongs.collectAsState()
+    val offlineDownloads by viewModel.offlineDownloads.collectAsState()
+    val allArtists by viewModel.artists.collectAsState()
+    val likedSongIds by viewModel.likedSongIds.collectAsState()
+    val currentPlayingSong by viewModel.currentSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
 
-    val filterOptions = listOf("All", "Songs", "Artists", "Playlists", "Genres")
-
-    // Filter results dynamically
-    val filteredSongs = remember(searchQuery, songs) {
-        if (searchQuery.isBlank()) songs else songs.filter {
-            it.title.contains(searchQuery, ignoreCase = true) ||
-            it.artistName.contains(searchQuery, ignoreCase = true) ||
-            it.genre.contains(searchQuery, ignoreCase = true)
+    // Determine the base pool of local songs according to selected source filter
+    val sourcePool = remember(selectedSource, allSongs, likedSongs, offlineDownloads) {
+        when (selectedSource) {
+            MusicFilterSource.ALL_LOCAL -> allSongs
+            MusicFilterSource.OFFLINE_DOWNLOADS -> {
+                val downloadedIds = offlineDownloads.map { it.songId }.toSet()
+                allSongs.filter { it.id in downloadedIds }
+            }
+            MusicFilterSource.LIKED_SONGS -> likedSongs
         }
     }
 
-    val filteredArtists = remember(searchQuery, artists) {
-        if (searchQuery.isBlank()) artists else artists.filter {
-            it.artistName.contains(searchQuery, ignoreCase = true) ||
-            it.primaryGenre.contains(searchQuery, ignoreCase = true) ||
-            it.topCity.contains(searchQuery, ignoreCase = true)
+    // Filter local music by song title or artist name
+    val filteredSongs = remember(searchQuery, selectedGenre, sourcePool) {
+        val trimmed = searchQuery.trim()
+        sourcePool.filter { song ->
+            val matchesQuery = trimmed.isEmpty() ||
+                    song.title.contains(trimmed, ignoreCase = true) ||
+                    song.artistName.contains(trimmed, ignoreCase = true)
+
+            val matchesGenre = selectedGenre == "All" || song.genre.equals(selectedGenre, ignoreCase = true)
+            matchesQuery && matchesGenre
         }
     }
 
-    val filteredPlaylists = remember(searchQuery, playlists) {
-        if (searchQuery.isBlank()) playlists else playlists.filter {
-            it.title.contains(searchQuery, ignoreCase = true) ||
-            it.description.contains(searchQuery, ignoreCase = true)
+    // Filter artists matching the search query
+    val matchingArtists = remember(searchQuery, allArtists) {
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) emptyList()
+        else allArtists.filter { artist ->
+            artist.artistName.contains(trimmed, ignoreCase = true) ||
+                    artist.primaryGenre.contains(trimmed, ignoreCase = true)
         }
     }
 
-    val filteredGenres = remember(searchQuery, viewModel.genres) {
-        if (searchQuery.isBlank()) viewModel.genres else viewModel.genres.filter {
-            it.name.contains(searchQuery, ignoreCase = true)
-        }
-    }
+    val genres = listOf("All", "Afro-Pop", "Amapiano", "Gospel", "Hip-Hop", "Dancehall", "Traditional")
+    val quickArtistSuggestions = listOf("Driemo", "Gwamba", "Namadingo", "Zeze Kingston")
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .testTag("search_screen")
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("search_screen"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top search bar
+        // Top Header with Back Navigation and Title
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { viewModel.updateSearchQuery(it) },
-                placeholder = { Text("What Malawian track or artist do you want to hear?", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Default.Search, null, tint = ZestBlueLighter) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Clear", tint = ZestTextSecondary)
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = ZestCyan,
-                    unfocusedBorderColor = ZestBorderGlass,
-                    focusedContainerColor = ZestNavySurfaceCard,
-                    unfocusedContainerColor = ZestNavySurfaceCard,
-                    focusedTextColor = ZestTextPrimary,
-                    unfocusedTextColor = ZestTextPrimary
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("search_input_field")
-            )
+            IconButton(
+                onClick = { viewModel.navigateTo(Screen.Home) },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back to Home",
+                    tint = MaterialTheme.colorScheme.onBackground
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Column {
+                Text(
+                    text = "Filter Local Music",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Search by song title or artist name",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
-        // Category Filter Chips
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
+        // Dedicated SearchBar Component
+        SearchBar(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            onClearQuery = { searchQuery = "" },
+            placeholder = "Filter by song title or artist..."
+        )
+
+        // Source Filter Chips (All Local, Offline Downloads, Liked Songs)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(filterOptions) { filter ->
+            MusicFilterSource.values().forEach { source ->
+                val isSelected = selectedSource == source
                 FilterChip(
-                    selected = selectedFilter == filter,
-                    onClick = { viewModel.updateSearchFilter(filter) },
-                    label = { Text(filter, fontSize = 12.sp) },
+                    selected = isSelected,
+                    onClick = { selectedSource = source },
+                    label = { Text(source.label, fontSize = 12.sp) },
+                    leadingIcon = {
+                        val icon = when (source) {
+                            MusicFilterSource.ALL_LOCAL -> Icons.Default.MusicNote
+                            MusicFilterSource.OFFLINE_DOWNLOADS -> Icons.Default.FileDownloadDone
+                            MusicFilterSource.LIKED_SONGS -> Icons.Default.Favorite
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ZestBluePrimary,
-                        selectedLabelColor = ZestWhite,
-                        containerColor = ZestNavySurfaceElevated,
-                        labelColor = ZestTextSecondary
+                        selectedContainerColor = ZestOrange,
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White
                     )
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Search Content Results
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp)
-        ) {
-            // Quick suggested search tags when empty
-            if (searchQuery.isBlank()) {
-                item {
-                    Text(
-                        text = "Popular Searches in Malawi",
-                        color = ZestTextSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-
-                    val popularTags = listOf("Driemo", "Gwamba", "Amapiano Malawi", "Faith Mussa", "Eli Njuchi", "Blantyre", "Gospel")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        popularTags.take(3).forEach { tag ->
-                            Surface(
-                                color = ZestNavySurfaceElevated,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.clickable { viewModel.updateSearchQuery(tag) }
-                            ) {
-                                Text(
-                                    text = tag,
-                                    color = ZestBlueLighter,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
+        // Quick suggestions row when query is empty
+        if (searchQuery.isEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Try:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(quickArtistSuggestions) { artistName ->
+                        SuggestionChip(
+                            onClick = { searchQuery = artistName },
+                            label = { Text(artistName, fontSize = 11.sp) },
+                            colors = SuggestionChipDefaults.suggestionChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            )
+                        )
                     }
-                    Spacer(modifier = Modifier.height(14.dp))
                 }
             }
+        }
 
-            // Artists results
-            if (selectedFilter == "All" || selectedFilter == "Artists") {
-                if (filteredArtists.isNotEmpty()) {
-                    item {
+        // Results Summary & Genre Filter
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val resultSummary = if (searchQuery.isNotBlank()) {
+                "Results for \"$searchQuery\" (${filteredSongs.size})"
+            } else {
+                "${selectedSource.label} (${filteredSongs.size})"
+            }
+            Text(
+                text = resultSummary,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            // Optional genre tag chips
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.widthIn(max = 180.dp)
+            ) {
+                items(genres) { genre ->
+                    val isGenreSelected = selectedGenre == genre
+                    FilterChip(
+                        selected = isGenreSelected,
+                        onClick = { selectedGenre = genre },
+                        label = { Text(genre, fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ZestBluePrimary,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+        }
+
+        // Songs & Artists List
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 90.dp)
+        ) {
+            // Matching Artists Section
+            if (matchingArtists.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Matching Artists",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = ZestOrange
+                    )
+                }
+
+                items(matchingArtists, key = { "artist_${it.id}" }) { artist ->
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.navigateTo(Screen.ArtistDetail(artist.id)) }
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Artists (${filteredArtists.size})",
-                                color = ZestWhite,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Explore Grid ⊞",
-                                color = ZestCyan,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable {
-                                    viewModel.navigateTo(Screen.ArtistDiscovery)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(ZestOrange),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = artist.artistName.take(1),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = artist.artistName,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    if (artist.verified) {
+                                        VerifiedBadge(isVerified = true, size = 16.dp)
+                                    }
                                 }
-                            )
+                                Text(
+                                    text = "${artist.primaryGenre} • ${artist.followersCount} followers",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { viewModel.navigateTo(Screen.ArtistDetail(artist.id)) }) {
+                                Text("View", color = ZestOrange, fontSize = 12.sp)
+                            }
                         }
                     }
+                }
 
-                    item {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.padding(bottom = 14.dp)
+                item {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Matching Local Songs",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+
+            // Empty state
+            if (filteredSongs.isEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(filteredArtists) { artist ->
-                                ArtistCard(
-                                    artist = artist,
-                                    onArtistClick = { viewModel.openArtistProfile(artist) },
-                                    onFollowClick = { viewModel.toggleArtistFollow(artist.id) }
+                            Icon(
+                                imageVector = Icons.Default.SearchOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Text(
+                                text = "No local tracks found",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (searchQuery.isNotBlank()) {
+                                    "No songs match title or artist \"$searchQuery\" in ${selectedSource.label}."
+                                } else {
+                                    "No songs available in ${selectedSource.label}."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (searchQuery.isNotEmpty() || selectedGenre != "All") {
+                                OutlinedButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        selectedGenre = "All"
+                                    },
+                                    modifier = Modifier.padding(top = 8.dp)
+                                ) {
+                                    Text("Reset Filters")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // List of filtered local songs
+                items(filteredSongs, key = { it.id }) { song ->
+                    val isCurrent = currentPlayingSong?.id == song.id
+                    val isLiked = likedSongIds.contains(song.id)
+
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isCurrent) ZestOrange.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.playSong(song) }
+                            .testTag("song_item_${song.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverArtwork(
+                                coverUrl = song.coverUrl,
+                                title = song.title,
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = song.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isCurrent) ZestOrange else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${song.artistName} • ${song.genre}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "${song.playsCount} streams",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    )
+                                    if (song.isOfflineDownloaded) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.OfflinePin,
+                                            contentDescription = "Offline cached",
+                                            tint = ElectricCyan,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Text(
+                                            text = "Offline",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ElectricCyan
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Like Button (Room Cache)
+                            IconButton(onClick = { viewModel.toggleLike(song) }) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = "Like Song",
+                                    tint = if (isLiked) ZestOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            // Download / Offline Toggle
+                            IconButton(onClick = { viewModel.downloadSong(song) }) {
+                                Icon(
+                                    imageVector = if (song.isOfflineDownloaded) Icons.Default.DownloadDone else Icons.Default.FileDownload,
+                                    contentDescription = "Download Offline",
+                                    tint = if (song.isOfflineDownloaded) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            // Play / Pause Button
+                            IconButton(
+                                onClick = {
+                                    if (isCurrent) viewModel.togglePlayPause() else viewModel.playSong(song)
+                                },
+                                modifier = Modifier.testTag("play_button_${song.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isCurrent && isPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
+                                    contentDescription = if (isCurrent && isPlaying) "Pause" else "Play",
+                                    tint = if (isCurrent) ZestOrange else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(32.dp)
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            // Songs results
-            if (selectedFilter == "All" || selectedFilter == "Songs") {
-                if (filteredSongs.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Songs (${filteredSongs.size})",
-                            color = ZestWhite,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    }
-
-                    items(filteredSongs) { song ->
-                        val isSongPlaying = currentPlayingSong?.id == song.id && isPlaying
-                        SongRowItem(
-                            song = song,
-                            isPlaying = isSongPlaying,
-                            onSongClick = { viewModel.openSongDetails(song) },
-                            onPlayClick = {
-                                if (isSongPlaying) viewModel.togglePlayPause() else viewModel.playSong(song, filteredSongs)
-                            },
-                            onLikeClick = { viewModel.toggleLike(song) },
-                            onMoreClick = { viewModel.openSongDetails(song) }
-                        )
-                    }
-                }
-            }
-
-            // Playlists results
-            if (selectedFilter == "All" || selectedFilter == "Playlists") {
-                if (filteredPlaylists.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Playlists (${filteredPlaylists.size})",
-                            color = ZestWhite,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    }
-
-                    items(filteredPlaylists) { pl ->
-                        GlassBox(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .clickable { viewModel.openPlaylist(pl) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    color = ZestBlueDark,
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Icon(Icons.Default.QueueMusic, null, tint = ZestCyan, modifier = Modifier.padding(10.dp))
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(pl.title, color = ZestWhite, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text(pl.description.ifBlank { "Malawi curated collection" }, color = ZestTextSecondary, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Genres results
-            if (selectedFilter == "All" || selectedFilter == "Genres") {
-                if (filteredGenres.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Genres (${filteredGenres.size})",
-                            color = ZestWhite,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    }
-
-                    item {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            filteredGenres.forEach { g ->
-                                Surface(
-                                    color = Color(g.accentHex).copy(alpha = 0.2f),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(g.accentHex)),
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.clickable {
-                                        viewModel.updateSearchQuery(g.name)
-                                        viewModel.updateSearchFilter("Songs")
-                                    }
-                                ) {
-                                    Text(
-                                        text = "${g.name} • ${g.songCount} tracks",
-                                        color = ZestWhite,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Empty search state
-            if (filteredSongs.isEmpty() && filteredArtists.isEmpty() && filteredPlaylists.isEmpty() && filteredGenres.isEmpty()) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SearchOff,
-                            contentDescription = null,
-                            tint = ZestTextTertiary,
-                            modifier = Modifier.size(56.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "No Malawian sounds found for '$searchQuery'",
-                            color = ZestTextSecondary,
-                            fontSize = 14.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Try searching for Afro-Pop, Driemo, or Lilongwe",
-                            color = ZestTextTertiary,
-                            fontSize = 12.sp
-                        )
                     }
                 }
             }

@@ -46,14 +46,9 @@ enum class OtpFlowType {
     PASSWORD_RESET
 }
 
-class EmailNotConfirmedException(
-    val email: String,
-    message: String = "Email not confirmed. Please enter the verification code sent to your email."
-) : Exception(message)
-
 data class Artist(
     val id: String,
-    val profileId: String,
+    val profileId: String = "",
     val artistName: String,
     val bio: String,
     val avatarUrl: String? = null,
@@ -73,18 +68,16 @@ data class Song(
     val artistId: String,
     val artistName: String,
     val albumId: String? = null,
-    val albumTitle: String? = null,
     val coverUrl: String? = null,
-    val audioUrl: String? = null,
-    val durationSec: Int = 214,
-    val genre: String = "Afro-Pop",
-    val releaseDate: String = "2026",
-    val playCount: Long = 18450,
-    val likesCount: Int = 3420,
+    val audioUrl: String,
+    val durationSeconds: Int = 210,
+    val playsCount: Long = 18450,
+    val likesCount: Int = 1420,
     val isLiked: Boolean = false,
-    val isDownloaded: Boolean = false,
+    val isOfflineDownloaded: Boolean = false,
     val localFilePath: String? = null,
-    val fileSizeMb: Float = 5.2f,
+    val genre: String = "Afro-Pop",
+    val releaseYear: String = "2026",
     val approved: Boolean = true,
     val isFeatured: Boolean = false,
     val lyrics: String? = null
@@ -135,7 +128,8 @@ data class AdminPlatformStats(
     val totalArtists: Int = 342,
     val totalSongs: Int = 1280,
     val totalStreams: Long = 428900,
-    val pendingApprovals: Int = 4
+    val pendingApprovals: Int = 4,
+    val totalVerificationsRevenueMwk: Int = 78000
 )
 
 data class AdminUser(
@@ -170,3 +164,79 @@ data class NewsArticle(
     val date: String = "Today",
     val imageUrl: String? = null
 )
+
+enum class SleepTimerDuration(val minutes: Int, val label: String) {
+    OFF(0, "Off"),
+    MIN_15(15, "15 minutes"),
+    MIN_30(30, "30 minutes"),
+    MIN_45(45, "45 minutes"),
+    MIN_60(60, "1 hour"),
+    END_OF_TRACK(-1, "End of current track"),
+    CUSTOM(-2, "Custom duration")
+}
+
+data class AdMobConfig(
+    val appId: String = "ca-app-pub-3940256099942544~3347511713",
+    val bannerAdUnitId: String = "ca-app-pub-3940256099942544/6300978111",
+    val interstitialAdUnitId: String = "ca-app-pub-3940256099942544/1033173712",
+    val isAdsEnabled: Boolean = true,
+    val impressionsToday: Int = 1420,
+    val estimatedEarningsMwk: Int = 24500
+)
+
+data class MalawiSoundscapeCity(
+    val cityName: String,
+    val streamPercentage: Int,
+    val topGenre: String
+)
+
+data class WeeklyStreamPoint(
+    val day: String,
+    val streamCount: Int
+)
+
+data class InsightSummary(
+    val totalStreams: Long = 48210,
+    val totalMinutesListened: Long = 168735,
+    val favoriteGenre: String = "Afro-Pop",
+    val topArtistName: String = "Driemo",
+    val estimatedEarningsMwK: String = "MK 142,500",
+    val topCities: List<MalawiSoundscapeCity> = listOf(
+        MalawiSoundscapeCity("Lilongwe", 46, "Afro-Pop & Gospel"),
+        MalawiSoundscapeCity("Blantyre", 38, "Dancehall & Hip-Hop"),
+        MalawiSoundscapeCity("Mzuzu", 11, "Traditional & Acoustic"),
+        MalawiSoundscapeCity("Zomba", 5, "Urban R&B")
+    ),
+    val weeklyTrends: List<WeeklyStreamPoint> = listOf(
+        WeeklyStreamPoint("Mon", 4200),
+        WeeklyStreamPoint("Tue", 5100),
+        WeeklyStreamPoint("Wed", 6800),
+        WeeklyStreamPoint("Thu", 5900),
+        WeeklyStreamPoint("Fri", 9400),
+        WeeklyStreamPoint("Sat", 11200),
+        WeeklyStreamPoint("Sun", 8600)
+    )
+)
+
+data class ArtistMessage(
+    val id: String,
+    val artistId: String,
+    val artistName: String,
+    val title: String,
+    val content: String,
+    val category: MessageCategory = MessageCategory.MILESTONE,
+    val metricHighlight: String? = null,
+    val timestamp: Long = System.currentTimeMillis(),
+    val isRead: Boolean = false,
+    val sentByAdmin: Boolean = true
+)
+
+enum class MessageCategory {
+    MILESTONE,      // e.g. "10,000 streams milestone reached"
+    CITY_TREND,     // e.g. "Gaining popularity in Blantyre"
+    GROWTH,         // e.g. "+25% monthly listeners increase"
+    ENGAGEMENT,     // e.g. "Increased attention this week"
+    ADVISORY,       // e.g. "Performance advisory & promotion tips"
+    EXECUTIVE       // Direct notes from the Master Admin
+}
+

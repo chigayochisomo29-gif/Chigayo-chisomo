@@ -5,96 +5,132 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SongDao {
-    @Query("SELECT * FROM songs WHERE approved = 1 ORDER BY playCount DESC")
+    @Query("SELECT * FROM cached_songs WHERE approved = 1 ORDER BY playsCount DESC")
     fun getAllApprovedSongs(): Flow<List<SongEntity>>
 
-    @Query("SELECT * FROM songs WHERE isLiked = 1 ORDER BY title ASC")
-    fun getLikedSongs(): Flow<List<SongEntity>>
+    @Query("SELECT * FROM cached_songs WHERE approved = 1 ORDER BY playsCount DESC")
+    suspend fun getApprovedSongsList(): List<SongEntity>
 
-    @Query("SELECT * FROM songs WHERE isDownloaded = 1 ORDER BY title ASC")
-    fun getDownloadedSongs(): Flow<List<SongEntity>>
+    @Query("SELECT * FROM cached_songs WHERE id = :songId LIMIT 1")
+    suspend fun getSongById(songId: String): SongEntity?
 
-    @Query("SELECT * FROM songs WHERE artistId = :artistId")
-    fun getSongsByArtist(artistId: String): Flow<List<SongEntity>>
+    @Query("SELECT * FROM cached_songs WHERE isLiked = 1 ORDER BY cachedAt DESC")
+    fun getAllLikedSongs(): Flow<List<SongEntity>>
 
-    @Query("SELECT * FROM songs WHERE id = :id LIMIT 1")
-    suspend fun getSongById(id: String): SongEntity?
-
-    @Query("SELECT * FROM songs ORDER BY playCount DESC")
-    fun getAllSongsForAdmin(): Flow<List<SongEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertSongs(songs: List<SongEntity>)
+    @Query("""
+        SELECT s.* FROM cached_songs s
+        INNER JOIN liked_songs l ON s.id = l.songId
+        WHERE l.userId = :userId
+        ORDER BY l.addedAt DESC
+    """)
+    fun getLikedSongsForUser(userId: String): Flow<List<SongEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSong(song: SongEntity)
 
-    @Query("UPDATE songs SET isLiked = :isLiked WHERE id = :id")
-    suspend fun updateLiked(id: String, isLiked: Boolean)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSongs(songs: List<SongEntity>)
 
-    @Query("UPDATE songs SET isDownloaded = :isDownloaded, localFilePath = :localPath WHERE id = :id")
-    suspend fun updateDownloadStatus(id: String, isDownloaded: Boolean, localPath: String?)
+    @Query("UPDATE cached_songs SET isLiked = :isLiked WHERE id = :songId")
+    suspend fun updateLikeStatus(songId: String, isLiked: Boolean)
 
-    @Query("UPDATE songs SET approved = :approved WHERE id = :id")
-    suspend fun updateApprovedStatus(id: String, approved: Boolean)
+    @Query("UPDATE cached_songs SET playsCount = playsCount + 1 WHERE id = :songId")
+    suspend fun incrementPlayCount(songId: String)
 
-    @Query("UPDATE songs SET isFeatured = :isFeatured WHERE id = :id")
-    suspend fun updateFeaturedStatus(id: String, isFeatured: Boolean)
+    @Query("UPDATE cached_songs SET isOfflineDownloaded = :isDownloaded, localFilePath = :filePath WHERE id = :songId")
+    suspend fun updateDownloadStatus(songId: String, isDownloaded: Boolean, filePath: String?)
 
-    @Query("DELETE FROM songs WHERE id = :id")
-    suspend fun deleteSong(id: String)
+    @Query("SELECT * FROM cached_songs WHERE title LIKE '%' || :query || '%' OR artistName LIKE '%' || :query || '%' OR genre LIKE '%' || :query || '%'")
+    fun searchSongs(query: String): Flow<List<SongEntity>>
+
+    @Query("DELETE FROM cached_songs WHERE id = :songId")
+    suspend fun deleteSongById(songId: String)
 }
 
 @Dao
-interface PlaylistDao {
-    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
-    fun getAllPlaylists(): Flow<List<PlaylistEntity>>
-
-    @Query("SELECT * FROM playlists WHERE id = :playlistId LIMIT 1")
-    suspend fun getPlaylistById(playlistId: String): PlaylistEntity?
-
+interface LikedSongDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertPlaylist(playlist: PlaylistEntity)
+    suspend fun addLike(like: LikedSongEntity)
 
-    @Query("DELETE FROM playlists WHERE id = :id")
-    suspend fun deletePlaylist(id: String)
+    @Query("DELETE FROM liked_songs WHERE songId = :songId AND userId = :userId")
+    suspend fun removeLike(songId: String, userId: String)
 
-    @Query("UPDATE playlists SET title = :newTitle WHERE id = :id")
-    suspend fun updatePlaylistTitle(id: String, newTitle: String)
+    @Query("SELECT EXISTS(SELECT 1 FROM liked_songs WHERE songId = :songId AND userId = :userId)")
+    suspend fun isSongLiked(songId: String, userId: String): Boolean
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addSongToPlaylist(crossRef: PlaylistSongCrossRef)
+    @Query("SELECT songId FROM liked_songs WHERE userId = :userId")
+    fun getLikedSongIds(userId: String): Flow<List<String>>
 
-    @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
-    suspend fun removeSongFromPlaylist(playlistId: String, songId: String)
-
-    @Query("SELECT s.* FROM songs s INNER JOIN playlist_songs ps ON s.id = ps.songId WHERE ps.playlistId = :playlistId")
-    fun getSongsForPlaylist(playlistId: String): Flow<List<SongEntity>>
+    @Query("SELECT songId FROM liked_songs WHERE userId = :userId")
+    suspend fun getLikedSongIdsList(userId: String): List<String>
 }
 
 @Dao
-interface DownloadDao {
-    @Query("SELECT * FROM downloads ORDER BY downloadedAt DESC")
-    fun getAllDownloads(): Flow<List<DownloadEntity>>
+interface OfflineDownloadDao {
+    @Query("SELECT * FROM offline_downloads ORDER BY downloadedAt DESC")
+    fun getAllDownloads(): Flow<List<OfflineDownloadEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertDownload(download: DownloadEntity)
+    suspend fun insertDownload(download: OfflineDownloadEntity)
 
-    @Query("DELETE FROM downloads WHERE songId = :songId")
+    @Query("DELETE FROM offline_downloads WHERE songId = :songId")
     suspend fun deleteDownload(songId: String)
 
-    @Query("SELECT * FROM downloads WHERE songId = :songId LIMIT 1")
-    suspend fun getDownloadBySongId(songId: String): DownloadEntity?
+    @Query("SELECT * FROM offline_downloads WHERE songId = :songId LIMIT 1")
+    suspend fun getDownload(songId: String): OfflineDownloadEntity?
 }
 
 @Dao
-interface UserDao {
-    @Query("SELECT * FROM users LIMIT 1")
-    fun getCurrentUser(): Flow<UserEntity?>
+interface ArtistDao {
+    @Query("SELECT * FROM cached_artists ORDER BY followersCount DESC")
+    fun getAllArtists(): Flow<List<ArtistEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun setCurrentUser(user: UserEntity)
+    suspend fun insertArtists(artists: List<ArtistEntity>)
 
-    @Query("DELETE FROM users")
-    suspend fun clearUser()
+    @Query("UPDATE cached_artists SET verified = :verified WHERE id = :artistId OR artistName = :artistId")
+    suspend fun updateArtistVerified(artistId: String, verified: Boolean)
+
+    @Query("SELECT * FROM cached_artists WHERE id = :artistId LIMIT 1")
+    suspend fun getArtistById(artistId: String): ArtistEntity?
 }
+
+@Dao
+interface VerificationDao {
+    @Query("SELECT * FROM verification_requests ORDER BY submittedAt DESC")
+    fun getAllRequests(): Flow<List<VerificationRequestEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRequest(request: VerificationRequestEntity)
+
+    @Query("UPDATE verification_requests SET status = :status WHERE id = :requestId")
+    suspend fun updateRequestStatus(requestId: String, status: String)
+
+    @Query("SELECT * FROM verification_requests WHERE userId = :userId LIMIT 1")
+    suspend fun getRequestByUserId(userId: String): VerificationRequestEntity?
+}
+
+@Dao
+interface ArtistMessageDao {
+    @Query("SELECT * FROM artist_messages WHERE artistId = :artistId ORDER BY timestamp DESC")
+    fun getMessagesForArtist(artistId: String): Flow<List<ArtistMessageEntity>>
+
+    @Query("SELECT * FROM artist_messages ORDER BY timestamp DESC")
+    fun getAllMessages(): Flow<List<ArtistMessageEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessage(message: ArtistMessageEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessages(messages: List<ArtistMessageEntity>)
+
+    @Query("UPDATE artist_messages SET isRead = 1 WHERE id = :messageId")
+    suspend fun markMessageRead(messageId: String)
+
+    @Query("DELETE FROM artist_messages WHERE id = :messageId")
+    suspend fun deleteMessage(messageId: String)
+
+    @Query("SELECT COUNT(*) FROM artist_messages WHERE artistId = :artistId AND isRead = 0")
+    fun getUnreadCount(artistId: String): Flow<Int>
+}
+

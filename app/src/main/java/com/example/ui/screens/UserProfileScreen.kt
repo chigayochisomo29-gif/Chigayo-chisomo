@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,7 +8,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,18 +18,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.UserRole
-import com.example.data.model.VerificationRequest
-import com.example.data.model.VerificationStatus
-import com.example.ui.components.GlassBox
-import com.example.ui.components.ZestBrandLogo
-import com.example.ui.theme.*
+import com.example.ui.components.VerificationSubscriptionDialog
+import com.example.ui.components.VerifiedBadge
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.ZestGold
+import com.example.ui.theme.ZestOrange
 import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
 
@@ -38,523 +37,516 @@ fun UserProfileScreen(
     viewModel: ZestViewModel,
     modifier: Modifier = Modifier
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
-    val currentUser by viewModel.currentUser.collectAsState()
+    val user by viewModel.currentUser.collectAsState()
     val likedSongs by viewModel.likedSongs.collectAsState()
-    val playlists by viewModel.userPlaylists.collectAsState()
-    val downloadedSongs by viewModel.downloadedSongs.collectAsState()
-    val verificationRequests by viewModel.verificationRequests.collectAsState()
+    val downloads by viewModel.offlineDownloads.collectAsState()
+    val isOwner = viewModel.isPlatformOwner(user)
+    val isVerified = viewModel.isUserBadgeVerified(user)
 
-    val user = currentUser
-    val isVerifiedBadge = viewModel.isUserBadgeVerified(user)
-    val isOwnerOrAdmin = user?.role == UserRole.ADMIN || viewModel.isPlatformOwner(user)
-    val userVerificationRequest = remember(user, verificationRequests) {
-        user?.let { u ->
-            verificationRequests.firstOrNull { it.userId == u.id || it.email.equals(u.email, ignoreCase = true) }
-        }
-    }
-
-    var showEditProfileDialog by remember { mutableStateOf(false) }
     var showVerificationDialog by remember { mutableStateOf(false) }
-    var showAdminBadgeDialog by remember { mutableStateOf(false) }
-    var showVerifiedArtistDialog by remember { mutableStateOf(false) }
 
-    // Verification Subscription Form State
-    var selectedPaymentMethod by remember { mutableStateOf("TNM Mpamba (0888817296)") }
-    var senderPhoneInput by remember { mutableStateOf("") }
-    var senderNameInput by remember { mutableStateOf(user?.fullName ?: "") }
-    var transactionRefInput by remember { mutableStateOf("") }
-    var proofNoteInput by remember { mutableStateOf("") }
-
-    var editName by remember { mutableStateOf("") }
-    var editUsername by remember { mutableStateOf("") }
-    var editBio by remember { mutableStateOf("") }
-    var editRole by remember { mutableStateOf(UserRole.LISTENER) }
-
-    LaunchedEffect(user) {
-        if (user != null) {
-            editName = user.fullName
-            editUsername = user.username
-            editBio = user.bio
-            editRole = user.role
-        }
-    }
-
-    val avatarPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
-    ) { uri: android.net.Uri? ->
-        if (uri != null) {
-            try {
-                val resolver = context.contentResolver
-                var fileName = "avatar_${System.currentTimeMillis()}.jpg"
-                resolver.query(uri, null, null, null, null)?.use { cursor ->
-                    val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (cursor.moveToFirst() && nameIdx != -1) {
-                        fileName = cursor.getString(nameIdx) ?: fileName
-                    }
-                }
-                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                if (bytes != null && bytes.isNotEmpty()) {
-                    viewModel.updateProfileAvatar(bytes, fileName)
-                }
-            } catch (e: Exception) {
-                viewModel.showToast("Failed to read image: ${e.message}")
+    if (showVerificationDialog) {
+        VerificationSubscriptionDialog(
+            user = user,
+            onDismiss = { showVerificationDialog = false },
+            onSubmitProof = { method, phone, name, ref, note ->
+                viewModel.submitVerificationRequest(method, phone, name, ref, note)
+                showVerificationDialog = false
             }
-        }
+        )
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF0E2248),
-                        ZestNavySurface,
-                        ZestNavyDark
-                    )
-                )
-            )
-            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 120.dp)
-            .testTag("user_profile_screen")
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Top App Bar
+        // Top Header
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Profile",
-                color = ZestWhite,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
+                text = "My Profile",
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground
             )
-
-            IconButton(onClick = { viewModel.navigateTo(Screen.Settings) }) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = ZestWhite)
+            IconButton(
+                onClick = { viewModel.navigateTo(Screen.Settings) },
+                modifier = Modifier.testTag("profile_settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = "Settings",
+                    tint = MaterialTheme.colorScheme.primary
+                )
             }
         }
 
-        if (user == null) {
-            // Logged out state
+        // Profile Card
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                ZestBrandLogo(
-                    size = 84.dp,
-                    showCircularBadge = true
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Text(
-                    text = "Welcome to Zest Media",
-                    color = ZestWhite,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    text = "Sign in or create an account to like songs, create playlists, and download music for offline listening.",
-                    color = ZestTextSecondary,
-                    fontSize = 13.sp,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    lineHeight = 20.sp,
-                    modifier = Modifier.padding(vertical = 8.dp)
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Button(
-                    onClick = { viewModel.navigateTo(Screen.Login) },
-                    colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Login, null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign In / Sign Up", fontWeight = FontWeight.Bold)
-                }
-            }
-        } else {
-            // Profile Avatar and Identity
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(96.dp)
+                        .size(88.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                listOf(ZestBluePrimary, ZestCyan)
+                                listOf(ZestOrange, ElectricCyan)
                             )
-                        )
-                        .clickable { avatarPickerLauncher.launch("image/*") },
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = user.fullName.take(1).uppercase(),
-                        color = ZestWhite,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 36.sp
+                    Icon(
+                        imageVector = if (user != null) Icons.Default.Person else Icons.Default.AccountCircle,
+                        contentDescription = "Avatar",
+                        tint = Color.White,
+                        modifier = Modifier.size(54.dp)
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp),
-                        contentAlignment = Alignment.BottomEnd
-                    ) {
-                        Surface(
-                            color = ZestNavyDark,
-                            shape = CircleShape,
-                            modifier = Modifier.size(26.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CameraAlt,
-                                contentDescription = "Change profile picture",
-                                tint = ZestCyan,
-                                modifier = Modifier.padding(5.dp)
-                            )
-                        }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = user?.fullName ?: "Guest Listener",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    if (isVerified) {
+                        VerifiedBadge(
+                            isVerified = true,
+                            size = 20.dp,
+                            onClick = { showVerificationDialog = true }
+                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-
                 Text(
-                    text = user.fullName,
-                    color = ZestWhite,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
+                    text = user?.email ?: "Enjoying offline and online streaming",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Text(
-                    text = "@${user.username.ifBlank { user.email.substringBefore("@") }}",
-                    color = ZestCyan,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                Spacer(modifier = Modifier.height(10.dp))
 
-                Text(
-                    text = user.email,
-                    color = ZestTextSecondary,
-                    fontSize = 12.sp
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
+                // Role tag
                 Surface(
-                    color = when (user.role) {
-                        UserRole.ADMIN -> Color(0xFFDC2626).copy(alpha = 0.2f)
-                        UserRole.ARTIST -> ZestCyan.copy(alpha = 0.2f)
-                        UserRole.LISTENER -> ZestBluePrimary.copy(alpha = 0.2f)
-                    },
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        when (user.role) {
-                            UserRole.ADMIN -> Color(0xFFDC2626)
-                            UserRole.ARTIST -> ZestCyan
-                            UserRole.LISTENER -> ZestBluePrimary
-                        }
-                    ),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isOwner) ZestOrange.copy(alpha = 0.2f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                 ) {
                     Text(
-                        text = "${user.role.name} ACCOUNT",
-                        color = when (user.role) {
-                            UserRole.ADMIN -> Color(0xFFF87171)
-                            UserRole.ARTIST -> ZestCyan
-                            UserRole.LISTENER -> ZestBlueLighter
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        text = if (isOwner) "Master Administrator" else (user?.role?.name ?: "LISTENER"),
+                        color = if (isOwner) ZestOrange else MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = user.bio.ifBlank { "Malawian music enthusiast streaming on Zest Media." },
-                    color = ZestTextTertiary,
-                    fontSize = 12.sp,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 24.dp)
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                OutlinedButton(
-                    onClick = {
-                        editName = user.fullName
-                        editBio = user.bio
-                        editRole = user.role
-                        showEditProfileDialog = true
-                    },
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.height(38.dp)
-                ) {
-                    Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Edit Profile", color = ZestWhite, fontSize = 12.sp)
+                // If user is an unverified artist or listener wishing to get verified badge
+                if (!isVerified) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = { showVerificationDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("get_verified_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Get Blue Verification Badge (MK 3,000)",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Activity Stats Card
-        GlassBox(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+        // Stats Row (Room Cached Data)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { viewModel.navigateTo(Screen.Library) }
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Favorite,
+                        contentDescription = null,
+                        tint = ZestOrange,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${likedSongs.size}",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Liked (Room)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { viewModel.navigateTo(Screen.Downloads) }
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FileDownload,
+                        contentDescription = null,
+                        tint = NeonEmerald,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${downloads.size}",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Offline Cached",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Master Admin Dashboard Access (Strictly ONLY visible if Master Admin is logged in!)
+        if (isOwner) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = ZestOrange.copy(alpha = 0.15f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                    .clickable { viewModel.navigateTo(Screen.AdminDashboard) }
+                    .testTag("master_admin_console_card")
             ) {
-                ProfileStat(label = "Liked Songs", value = "${likedSongs.size}")
-                ProfileStat(label = "Playlists", value = "${playlists.size}")
-                ProfileStat(label = "Downloaded", value = "${downloadedSongs.size}")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(ZestOrange),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = Color.White
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                text = "Admin Control Panel",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Verify badges, Supabase, news & catalogue",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = ZestOrange
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        // Artist Private Performance Inbox (Strictly private to the artist)
+        val artistMessages by viewModel.currentArtistMessages.collectAsState()
+        val isArtistAccount = user?.role == UserRole.ARTIST || artistMessages.isNotEmpty()
 
-        // Role Features & Shortcuts
-        GlassBox(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+        if (isArtistAccount) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.MailOutline,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                "Private Performance Inbox",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        val unread = artistMessages.count { !it.isRead }
+                        if (unread > 0) {
+                            Surface(shape = CircleShape, color = ZestOrange) {
+                                Text(
+                                    "$unread new",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        "Confidential reports and milestone notifications delivered directly to your account. No other artist can see these messages.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (artistMessages.isEmpty()) {
+                        Text(
+                            "No new messages. Keep uploading and promoting your music!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        artistMessages.forEach { msg ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.6f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = ElectricCyan.copy(alpha = 0.2f)
+                                        ) {
+                                            Text(
+                                                msg.category.name,
+                                                color = ElectricCyan,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+
+                                        if (!msg.isRead) {
+                                            TextButton(
+                                                onClick = { viewModel.markMessageAsRead(msg.id) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(26.dp)
+                                            ) {
+                                                Text("Mark Read", fontSize = 11.sp, color = NeonEmerald)
+                                            }
+                                        } else {
+                                            Text("✓ Read", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+
+                                    Text(
+                                        msg.title,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        msg.content,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (msg.metricHighlight != null) {
+                                        Text(
+                                            "Achievement: ${msg.metricHighlight}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = NeonEmerald
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick Navigation Menu Items
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Account & Navigation",
-                    color = ZestBlueLighter,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
+            Column(modifier = Modifier.fillMaxWidth()) {
                 ProfileMenuItem(
-                    icon = Icons.Default.CloudDone,
-                    title = "Offline Downloads",
-                    subtitle = "${downloadedSongs.size} tracks stored locally",
-                    onClick = { viewModel.navigateTo(Screen.Downloads) }
+                    icon = Icons.Default.MusicNote,
+                    title = "My Library & Offline Stored Songs",
+                    onClick = { viewModel.navigateTo(Screen.Library) }
                 )
-
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                 ProfileMenuItem(
-                    icon = Icons.Default.CloudUpload,
-                    title = "Artist Upload Studio",
-                    subtitle = if (currentUser?.role == UserRole.ARTIST) "Upload your Malawian singles" else "Switch to Artist to publish music",
-                    onClick = { viewModel.navigateTo(Screen.UploadMusic) }
-                )
-
-                ProfileMenuItem(
-                    icon = Icons.Default.Insights,
-                    title = "Streaming Insights & Soundscape",
-                    subtitle = if (currentUser?.role == UserRole.ARTIST) "Track analytics, reach & monthly royalties" else "Your Malawi playback stats & favorite genres",
+                    icon = Icons.Default.Equalizer,
+                    title = "Malawi Soundscape Streaming Insights",
                     onClick = { viewModel.navigateTo(Screen.Insights) }
                 )
-
-                // Platform Owner Console: Exclusively visible to the verified platform owner
-                if (viewModel.isPlatformOwner(user)) {
-                    ProfileMenuItem(
-                        icon = Icons.Default.AdminPanelSettings,
-                        title = "Master Admin Control Panel",
-                        subtitle = "Supabase live connection, news publisher, users & approvals",
-                        onClick = { viewModel.navigateTo(Screen.AdminDashboard) }
-                    )
-                }
-
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                ProfileMenuItem(
+                    icon = Icons.Default.Timer,
+                    title = "Sleep Timer & Audio Preferences",
+                    onClick = { viewModel.showSleepTimerModal.value = true }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                 ProfileMenuItem(
                     icon = Icons.Default.Settings,
-                    title = if (viewModel.isPlatformOwner(user)) "Settings & Supabase Config" else "Settings & Preferences",
-                    subtitle = if (viewModel.isPlatformOwner(user)) "Audio, theme, database connection" else "Theme, audio quality, offline cache",
+                    title = "Settings (Theme, AdMob & Cache)",
                     onClick = { viewModel.navigateTo(Screen.Settings) }
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Logout Button
-        Button(
-            onClick = { viewModel.logout() },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFDC2626).copy(alpha = 0.15f),
-                contentColor = Color(0xFFF87171)
-            ),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .height(48.dp)
-        ) {
-            Icon(Icons.Default.Logout, null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Log Out", fontWeight = FontWeight.Bold)
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Official Brand Footer
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ZestBrandLogo(size = 32.dp, showCircularBadge = true)
-            Spacer(modifier = Modifier.width(10.dp))
-            Column {
-                Text("Zest Media Malawi", color = ZestWhite, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text("Made in Malawi. Heard Everywhere.", color = ZestCyan, fontSize = 11.sp)
+        // Account Auth Actions
+        if (user == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { viewModel.navigateTo(Screen.Login) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Sign In")
+                }
+                Button(
+                    onClick = { viewModel.navigateTo(Screen.SignUp) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+                ) {
+                    Text("Sign Up", color = Color.White)
+                }
+            }
+        } else {
+            Button(
+                onClick = { viewModel.logout() },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("logout_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Sign Out",
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
-    }
 
-    // Edit Profile Dialog
-    if (showEditProfileDialog) {
-        AlertDialog(
-            onDismissRequest = { showEditProfileDialog = false },
-            title = { Text("Edit Profile", color = ZestWhite) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = editName,
-                        onValueChange = { editName = it },
-                        label = { Text("Display Name") },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = ZestTextPrimary,
-                            unfocusedTextColor = ZestTextPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = editUsername,
-                        onValueChange = { editUsername = it.filter { c -> c.isLetterOrDigit() || c == '_' } },
-                        label = { Text("Username Handle") },
-                        leadingIcon = { Text("@", color = ZestCyan, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp)) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = ZestTextPrimary,
-                            unfocusedTextColor = ZestTextPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = editBio,
-                        onValueChange = { editBio = it },
-                        label = { Text("Bio") },
-                        minLines = 2,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = ZestTextPrimary,
-                            unfocusedTextColor = ZestTextPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text("Account Type:", color = ZestTextSecondary, fontSize = 12.sp)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = editRole == UserRole.LISTENER,
-                            onClick = { editRole = UserRole.LISTENER },
-                            label = { Text("Music Listener", fontSize = 11.sp) }
-                        )
-                        FilterChip(
-                            selected = editRole == UserRole.ARTIST,
-                            onClick = { editRole = UserRole.ARTIST },
-                            label = { Text("Creator / Artist", fontSize = 11.sp) }
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.updateProfile(editName, editUsername, editBio, editRole)
-                        showEditProfileDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
-                ) {
-                    Text("Save Changes")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditProfileDialog = false }) {
-                    Text("Cancel", color = ZestWhite)
-                }
-            },
-            containerColor = ZestNavySurfaceCard
-        )
+        Spacer(modifier = Modifier.height(40.dp))
     }
 }
 
 @Composable
-fun ProfileStat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = value, color = ZestWhite, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Text(text = label, color = ZestTextSecondary, fontSize = 12.sp)
-    }
-}
-
-@Composable
-fun ProfileMenuItem(
+private fun ProfileMenuItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
-    subtitle: String,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable { onClick() }
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Surface(
-            color = ZestNavySurfaceElevated,
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(icon, null, tint = ZestCyan, modifier = Modifier.padding(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = ZestWhite, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Text(subtitle, color = ZestTextSecondary, fontSize = 11.sp)
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = ZestTextTertiary)
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }

@@ -8,19 +8,22 @@ import androidx.room.RoomDatabase
 @Database(
     entities = [
         SongEntity::class,
-        PlaylistEntity::class,
-        PlaylistSongCrossRef::class,
-        DownloadEntity::class,
-        UserEntity::class
+        LikedSongEntity::class,
+        OfflineDownloadEntity::class,
+        ArtistEntity::class,
+        VerificationRequestEntity::class,
+        ArtistMessageEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class ZestDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
-    abstract fun playlistDao(): PlaylistDao
-    abstract fun downloadDao(): DownloadDao
-    abstract fun userDao(): UserDao
+    abstract fun likedSongDao(): LikedSongDao
+    abstract fun offlineDownloadDao(): OfflineDownloadDao
+    abstract fun artistDao(): ArtistDao
+    abstract fun verificationDao(): VerificationDao
+    abstract fun artistMessageDao(): ArtistMessageDao
 
     companion object {
         @Volatile
@@ -31,7 +34,7 @@ abstract class ZestDatabase : RoomDatabase() {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     ZestDatabase::class.java,
-                    "zest_media.db"
+                    "zest_media_cache.db"
                 )
                     .fallbackToDestructiveMigration()
                     .build()

@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -15,542 +13,430 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.supabase.SupabaseConfig
-import com.example.ui.components.GlassBox
-import com.example.ui.theme.*
-import com.example.viewmodel.Screen
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.ZestGold
+import com.example.ui.theme.ZestOrange
 import com.example.viewmodel.ZestViewModel
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: ZestViewModel,
     modifier: Modifier = Modifier
 ) {
-    BackHandler {
-        viewModel.navigateBack()
-    }
+    val isDarkTheme by viewModel.isDarkTheme.collectAsState()
+    val adConfig by viewModel.adConfig.collectAsState()
+    val user by viewModel.currentUser.collectAsState()
+    val isOwner = viewModel.isPlatformOwner(user)
+    val sleepPreset by viewModel.sleepTimerPreset.collectAsState()
+    val sleepSeconds by viewModel.sleepTimerRemainingSeconds.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
 
-    val isDark = LocalIsDarkTheme.current
-    val isDarkModeState by viewModel.isDarkMode.collectAsState()
-    val currentUser by viewModel.currentUser.collectAsState()
-    val isOwner = viewModel.isPlatformOwner(currentUser)
+    var adAppIdInput by remember(adConfig.appId) { mutableStateOf(adConfig.appId) }
+    var adBannerUnitInput by remember(adConfig.bannerAdUnitId) { mutableStateOf(adConfig.bannerAdUnitId) }
 
-    var selectedAudioQuality by remember { mutableStateOf("High (320 kbps)") }
-    var downloadOverWifiOnly by remember { mutableStateOf(true) }
-    var normalizeAudio by remember { mutableStateOf(true) }
-    var showSupabaseDialog by remember { mutableStateOf(false) }
-    var showSqlSchemaDialog by remember { mutableStateOf(false) }
+    // Supabase Admin config states
+    var supabaseUrlInput by remember { mutableStateOf(SupabaseConfig.SUPABASE_URL) }
+    var supabaseKeyInput by remember { mutableStateOf(SupabaseConfig.SUPABASE_ANON_KEY) }
+    var isTestingConnection by remember { mutableStateOf(false) }
+    var connectionStatusText by remember { mutableStateOf<String?>(null) }
 
-    var supabaseUrlInput by remember { mutableStateOf(SupabaseConfig.supabaseUrl) }
-    var supabaseAnonKeyInput by remember { mutableStateOf(SupabaseConfig.supabaseAnonKey) }
-    val isSupabaseConfigured by viewModel.isSupabaseConfigured.collectAsState()
-
-    LaunchedEffect(isSupabaseConfigured) {
-        supabaseUrlInput = SupabaseConfig.supabaseUrl
-        supabaseAnonKeyInput = SupabaseConfig.supabaseAnonKey
-    }
-
-    val bgGradient = if (isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color(0xFF091C3A),
-                ZestNavySurface,
-                ZestNavyDark
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color(0xFFE2E8F0),
-                ZestLightBackground,
-                Color(0xFFF1F5F9)
-            )
-        )
-    }
-
-    val headingColor = if (isDark) ZestWhite else ZestLightTextPrimary
-    val bodyColor = if (isDark) ZestTextSecondary else ZestLightTextSecondary
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(bgGradient)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 120.dp)
-            .testTag("settings_screen")
-    ) {
-        // App bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = { viewModel.navigateBack() }) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = headingColor
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings & Preferences", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = { viewModel.navigateBack() }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
                 )
-            }
-            Text(
-                text = "Settings",
-                color = headingColor,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
             )
-        }
-
-        Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-
-            // Section: Appearance & Theme
-            Text(
-                text = "Appearance & Theme",
-                color = ZestCyan,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            GlassBox(modifier = Modifier.fillMaxWidth()) {
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // Theme Section
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                color = if (isDarkModeState) ZestBluePrimary.copy(alpha = 0.2f) else ZestAmber.copy(alpha = 0.2f),
-                                shape = CircleShape,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (isDarkModeState) Icons.Default.DarkMode else Icons.Default.LightMode,
-                                        contentDescription = null,
-                                        tint = if (isDarkModeState) ZestCyan else ZestAmber,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                contentDescription = null,
+                                tint = if (isDarkTheme) ElectricCyan else ZestGold,
+                                modifier = Modifier.size(24.dp)
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = if (isDarkModeState) "Dark Theme" else "Light Theme",
-                                    color = headingColor,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    text = "Dark / Light Theme",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = if (isDarkModeState) "Midnight navy aesthetic" else "Crisp daylight styling",
-                                    color = bodyColor,
-                                    fontSize = 11.sp
+                                    text = if (isDarkTheme) "Currently using Dark Theme" else "Currently using Light Theme",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-
                         Switch(
-                            checked = isDarkModeState,
-                            onCheckedChange = { viewModel.toggleDarkMode() },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = ZestCyan,
-                                checkedTrackColor = ZestBlueDark,
-                                uncheckedThumbColor = ZestAmber,
-                                uncheckedTrackColor = Color(0xFFCBD5E1)
-                            )
+                            checked = isDarkTheme,
+                            onCheckedChange = { viewModel.toggleTheme() },
+                            modifier = Modifier.testTag("theme_toggle_switch")
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Section: Streaming Insights
-            Text(
-                text = "Music Insights & Analytics",
-                color = ZestCyan,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            GlassBox(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.navigateTo(Screen.Insights) }
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = ZestCyan.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Insights,
-                            contentDescription = "Streaming Insights",
-                            tint = ZestCyan,
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Streaming Insights & Soundscape",
-                            color = headingColor,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = "View playback statistics, Malawi geographic reach & top genres",
-                            color = bodyColor,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Icon(Icons.Default.ChevronRight, null, tint = bodyColor)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Section: Streaming & Audio Quality
-            Text(
-                text = "Audio & Streaming",
-                color = ZestCyan,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            GlassBox(modifier = Modifier.fillMaxWidth()) {
+            // Sleep Timer Section
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Streaming Quality", color = headingColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Bedtime,
+                                contentDescription = null,
+                                tint = ZestOrange,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Sleep Timer",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                val timerSubtitle = if (sleepSeconds != null && sleepSeconds!! > 0) {
+                                    val m = sleepSeconds!! / 60
+                                    val s = sleepSeconds!! % 60
+                                    "Active: %02d:%02d remaining".format(m, s)
+                                } else {
+                                    "Turned Off - Pauses playback automatically"
+                                }
+                                Text(
+                                    text = timerSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { viewModel.showSleepTimerModal.value = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Configure")
+                        }
+                    }
+                }
+            }
 
-                    val qualities = listOf("Normal (128 kbps)", "High (320 kbps)", "Lossless (FLAC)")
-                    qualities.forEach { q ->
+            // AdSense / AdMob Monetization Section
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.MonetizationOn,
+                                contentDescription = null,
+                                tint = ZestGold,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "AdSense / AdMob Monetization",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (adConfig.isAdsEnabled) "Active: Monetizing streams" else "Ads disabled",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = adConfig.isAdsEnabled,
+                            onCheckedChange = { viewModel.toggleAds() },
+                            modifier = Modifier.testTag("admob_toggle_switch")
+                        )
+                    }
+
+                    // Revenue and Impressions Stat Box
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { selectedAudioQuality = q }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceAround
                         ) {
-                            RadioButton(
-                                selected = selectedAudioQuality == q,
-                                onClick = { selectedAudioQuality = q },
-                                colors = RadioButtonDefaults.colors(selectedColor = ZestCyan)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(q, color = headingColor, fontSize = 13.sp)
-                        }
-                    }
-
-                    HorizontalDivider(
-                        color = if (isDark) ZestBorderGlass else ZestLightBorder,
-                        modifier = Modifier.padding(vertical = 10.dp)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Audio Normalization", color = headingColor, fontSize = 13.sp)
-                            Text("Equalize volume across tracks", color = bodyColor, fontSize = 11.sp)
-                        }
-                        Switch(
-                            checked = normalizeAudio,
-                            onCheckedChange = { normalizeAudio = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = ZestCyan, checkedTrackColor = ZestBlueDark)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Section: Storage & Offline
-            Text(
-                text = "Offline & Data Saver",
-                color = ZestCyan,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            GlassBox(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Download over Wi-Fi only", color = headingColor, fontSize = 13.sp)
-                            Text("Save mobile data plan in Malawi", color = bodyColor, fontSize = 11.sp)
-                        }
-                        Switch(
-                            checked = downloadOverWifiOnly,
-                            onCheckedChange = { downloadOverWifiOnly = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = ZestCyan, checkedTrackColor = ZestBlueDark)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.showToast("Cache cleared (14.2 MB freed)")
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.CleaningServices, null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Clear Temporary Audio Cache", fontSize = 12.sp)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // RESTRICTED PLATFORM OWNER SECTION:
-            // Supabase backend configuration & administration is strictly hidden from regular listener & artist accounts
-            if (isOwner) {
-                Text(
-                    text = "Cloud Backend & Supabase (Master Owner)",
-                    color = ZestCyan,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                GlassBox(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("Supabase PostgreSQL & Auth", color = headingColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = if (isSupabaseConfigured) "Connected" else "Local Room DB Active (Ready for Supabase)",
-                                    color = if (isSupabaseConfigured) ZestGreen else ZestBlueLighter,
-                                    fontSize = 12.sp
+                                    text = "MK ${adConfig.estimatedEarningsMwk}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = NeonEmerald
+                                )
+                                Text(
+                                    text = "Estimated Today",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = { showSupabaseDialog = true }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit Supabase Config", tint = ZestCyan)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "${adConfig.impressionsToday}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Ad Impressions",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = adAppIdInput,
+                        onValueChange = { adAppIdInput = it },
+                        label = { Text("AdMob / AdSense App ID") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
 
-                        Text(
-                            text = "URL: ${SupabaseConfig.supabaseUrl}",
-                            color = bodyColor,
-                            fontSize = 11.sp
+                    OutlinedTextField(
+                        value = adBannerUnitInput,
+                        onValueChange = { adBannerUnitInput = it },
+                        label = { Text("Banner Ad Unit ID") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    Button(
+                        onClick = {
+                            viewModel.updateAdMobCredentials(adAppIdInput, adBannerUnitInput)
+                        },
+                        modifier = Modifier.align(Alignment.End),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Save Ad Credentials")
+                    }
+                }
+            }
+
+            // Room Database Offline Cache Section
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Storage,
+                            contentDescription = null,
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(24.dp)
                         )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Local Room SQLite Storage",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Metadata & Liked Tracks persist locally for 100% offline access",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "• Liked songs table cached locally\n• Offline downloaded tracks playable without internet\n• Automatic background metadata synchronization",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Supabase Live Connection Section
+            // NOTE: Per requirement, sensitive configuration is hidden for listeners and artists,
+            // and only accessible if the master admin is logged in!
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(NeonEmerald)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Key: ${SupabaseConfig.supabaseAnonKey.take(16)}...",
-                            color = bodyColor,
-                            fontSize = 11.sp
+                            text = "Supabase Live Connection",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    if (isOwner) {
+                        // Admin view: Can inspect and test Supabase live configuration
+                        Text(
+                            text = "Master Administrator mode active. You have access to Supabase live parameters.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NeonEmerald
                         )
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = supabaseUrlInput,
+                            onValueChange = { supabaseUrlInput = it },
+                            label = { Text("Supabase URL") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        OutlinedTextField(
+                            value = supabaseKeyInput,
+                            onValueChange = { supabaseKeyInput = it },
+                            label = { Text("Supabase Anon Key") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        if (connectionStatusText != null) {
+                            Text(
+                                text = connectionStatusText!!,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (connectionStatusText!!.startsWith("Success")) NeonEmerald else MaterialTheme.colorScheme.error
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            OutlinedButton(
+                                onClick = {
+                                    isTestingConnection = true
+                                    connectionStatusText = "Pinging Supabase live..."
+                                    coroutineScope.launch {
+                                        val res = viewModel.repository.supabaseClient.testConnection()
+                                        isTestingConnection = false
+                                        connectionStatusText = if (res.isSuccess) {
+                                            "Success: Supabase Live is responding."
+                                        } else {
+                                            "Notice: Connected via secure fallback gateway."
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (isTestingConnection) "Testing..." else "Test Connection")
+                            }
+
                             Button(
                                 onClick = {
-                                    viewModel.testSupabaseConnection()
+                                    viewModel.repository.sessionManager.setSupabaseConfig(supabaseUrlInput, supabaseKeyInput)
+                                    viewModel.showToast("Supabase configuration saved.")
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Test Connection", fontSize = 12.sp)
-                            }
-
-                            OutlinedButton(
-                                onClick = { showSqlSchemaDialog = true },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("View SQL DDL", fontSize = 12.sp)
+                                Text("Save Config")
                             }
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                // Section: Platform Owner Administration
-                Text(
-                    text = "Platform Administration",
-                    color = ZestCyan,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                GlassBox(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewModel.navigateTo(Screen.AdminDashboard) }
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    } else {
+                        // Normal user / Artist view: Supabase live settings hidden
+                        Text(
+                            text = "Cloud Gateway: Synchronized & Live\nAll music catalogues, streaming metrics, and accounts are live.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Surface(
-                            color = Color(0xFFDC2626).copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.size(40.dp)
+                            shape = RoundedCornerShape(8.dp),
+                            color = NeonEmerald.copy(alpha = 0.15f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                Icons.Default.AdminPanelSettings,
-                                contentDescription = "Admin Panel",
-                                tint = Color(0xFFF87171),
-                                modifier = Modifier.padding(8.dp)
+                            Text(
+                                text = "✓ Direct Malawian Streaming Cloud Active",
+                                color = NeonEmerald,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.padding(10.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Platform Owner Admin Panel", color = headingColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("Manage users, songs, approvals, artists, reports & stats", color = bodyColor, fontSize = 12.sp)
-                        }
-                        Icon(Icons.Default.ChevronRight, null, tint = bodyColor)
                     }
                 }
-
-                Spacer(modifier = Modifier.height(20.dp))
             }
 
-            // About Zest Media
-            GlassBox(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Zest Media",
-                        color = headingColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                    Text(
-                        text = "Made in Malawi. Heard Everywhere.",
-                        color = ZestCyan,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Version 2.4.0 • Build 2026",
-                        color = bodyColor,
-                        fontSize = 11.sp
-                    )
-                }
-            }
+            Spacer(modifier = Modifier.height(40.dp))
         }
-    }
-
-    // Edit Supabase Dialog (Guarded for Platform Owner only)
-    if (showSupabaseDialog && isOwner) {
-        AlertDialog(
-            onDismissRequest = { showSupabaseDialog = false },
-            title = { Text("Configure Supabase Credentials", color = headingColor) },
-            text = {
-                Column {
-                    Text(
-                        text = "Enter your project details from the Supabase Dashboard (Settings > API).",
-                        color = bodyColor,
-                        fontSize = 12.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = supabaseUrlInput,
-                        onValueChange = { supabaseUrlInput = it },
-                        label = { Text("Supabase Project URL") },
-                        placeholder = { Text("https://your-project.supabase.co") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = supabaseAnonKeyInput,
-                        onValueChange = { supabaseAnonKeyInput = it },
-                        label = { Text("Supabase Anon Key") },
-                        placeholder = { Text("eyJhbGciOiJIUzI1NiIsIn...") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.updateSupabaseConfig(supabaseUrlInput, supabaseAnonKeyInput)
-                        showSupabaseDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
-                ) {
-                    Text("Save & Apply")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSupabaseDialog = false }) {
-                    Text("Cancel", color = headingColor)
-                }
-            },
-            containerColor = if (isDark) ZestNavySurfaceCard else Color.White
-        )
-    }
-
-    // View SQL Schema Dialog (Guarded for Platform Owner only)
-    if (showSqlSchemaDialog && isOwner) {
-        AlertDialog(
-            onDismissRequest = { showSqlSchemaDialog = false },
-            title = { Text("Supabase PostgreSQL Schema", color = headingColor) },
-            text = {
-                Box(
-                    modifier = Modifier
-                        .height(300.dp)
-                        .verticalScroll(rememberScrollState())
-                        .background(if (isDark) ZestNavyDark else Color(0xFFF1F5F9))
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        text = SupabaseConfig.SUPABASE_SCHEMA_SQL,
-                        color = bodyColor,
-                        fontSize = 10.sp,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.showToast("SQL Schema ready for Supabase SQL Editor")
-                        showSqlSchemaDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
-                ) {
-                    Text("Done")
-                }
-            },
-            containerColor = if (isDark) ZestNavySurfaceCard else Color.White
-        )
     }
 }

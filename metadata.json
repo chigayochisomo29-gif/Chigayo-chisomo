@@ -1,6 +1,6 @@
 {
   "name": "Zest Media",
-  "description": "Malawian music streaming and discovery platform. Made in Malawi. Heard Everywhere.",
+  "description": "Malawian music streaming and creator distribution platform with offline playback, artist verification badges, and creator monetization.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

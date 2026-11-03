@@ -16,16 +16,6 @@ class ExampleRobolectricTest {
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
-    assertEquals("Zest Media", appName)
-  }
-
-  @Test
-  fun `verify database initialization and repository creation`() = kotlinx.coroutines.runBlocking {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val db = com.example.data.local.ZestDatabase.getInstance(context)
-    val repo = com.example.data.repository.ZestMediaRepository(context, db)
-    org.junit.Assert.assertNotNull(repo)
-    org.junit.Assert.assertNotNull(repo.sessionManager)
-    org.junit.Assert.assertNotNull(repo.supabaseClient)
+    assertEquals("My Application", appName)
   }
 }

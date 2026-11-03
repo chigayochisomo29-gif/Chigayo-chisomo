@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,310 +17,295 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.ui.components.CoverArtwork
-import com.example.ui.components.GlassBox
-import com.example.ui.components.SongRowItem
-import com.example.ui.theme.*
+import com.example.ui.components.VerificationSubscriptionDialog
+import com.example.ui.components.VerifiedBadge
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ZestOrange
+import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArtistProfileScreen(
+    artistId: String,
     viewModel: ZestViewModel,
     modifier: Modifier = Modifier
 ) {
-    BackHandler {
-        viewModel.navigateBack()
-    }
-
-    val selectedArtist by viewModel.selectedArtist.collectAsState()
-    val songs by viewModel.songs.collectAsState()
-    val currentPlayingSong by viewModel.currentPlayingSong.collectAsState()
+    val artists by viewModel.artists.collectAsState()
+    val songs by viewModel.approvedSongs.collectAsState()
+    val likedSongIds by viewModel.likedSongIds.collectAsState()
+    val currentSong by viewModel.currentSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
+    val user by viewModel.currentUser.collectAsState()
 
-    val artist = selectedArtist ?: return
-
+    val artist = artists.firstOrNull { it.id == artistId }
     val artistSongs = remember(artist, songs) {
-        songs.filter { it.artistId == artist.id || it.artistName.equals(artist.artistName, ignoreCase = true) }
+        if (artist == null) emptyList()
+        else songs.filter { it.artistName.equals(artist.artistName, ignoreCase = true) || it.artistId == artist.id }
     }
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ZestNavyDark)
-            .testTag("artist_profile_screen"),
-        contentPadding = PaddingValues(bottom = 120.dp)
-    ) {
-        // Hero Header with Avatar & Banner
-        item {
+    var showVerificationModal by remember { mutableStateOf(false) }
+
+    if (showVerificationModal) {
+        VerificationSubscriptionDialog(
+            user = user,
+            onDismiss = { showVerificationModal = false },
+            onSubmitProof = { method, phone, name, ref, note ->
+                viewModel.submitVerificationRequest(method, phone, name, ref, note)
+                showVerificationModal = false
+            }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(artist?.artistName ?: "Artist Profile", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = { viewModel.navigateBack() }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
+                )
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        if (artist == null) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(240.dp)
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
             ) {
-                // Background gradient / banner
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xFF132F66),
-                                    Color(0xFF0F1B35),
-                                    ZestNavyDark
-                                )
-                            )
-                        )
-                )
+                Text("Artist not found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            return@Scaffold
+        }
 
-                IconButton(
-                    onClick = { viewModel.navigateBack() },
-                    modifier = Modifier
-                        .statusBarsPadding()
-                        .padding(12.dp)
+        LazyColumn(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Header Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = ZestWhite
-                    )
-                }
-
-                // Centered Avatar
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .size(100.dp)
-                            .clip(CircleShape)
-                            .background(ZestBluePrimary)
-                            .border(3.dp, ZestCyan, CircleShape),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        val avatarRes = when (artist.avatarUrl) {
-                            "res_artist_avatar" -> R.drawable.artist_avatar_1790860424061
-                            "res_artist_gwamba" -> R.drawable.img_artist_gwamba_1791963358884
-                            "res_artist_zeze" -> R.drawable.img_artist_zeze_1791963393822
-                            "res_artist_sangie" -> R.drawable.img_artist_sangie_1791963375956
-                            else -> null
+                        Box(
+                            modifier = Modifier
+                                .size(90.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(ZestOrange, ElectricCyan)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = artist.artistName.take(1),
+                                color = Color.White,
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
 
-                        if (avatarRes != null) {
-                            Image(
-                                painter = painterResource(id = avatarRes),
-                                contentDescription = artist.artistName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
                             Text(
-                                text = artist.artistName.take(2).uppercase(),
-                                color = ZestWhite,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 28.sp
+                                text = artist.artistName,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            VerifiedBadge(
+                                isVerified = artist.verified,
+                                size = 20.dp,
+                                onClick = {
+                                    if (!artist.verified) showVerificationModal = true
+                                }
+                            )
+                        }
+
+                        Text(
+                            text = "${artist.primaryGenre} • Malawi",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Text(
+                            text = artist.bio,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "%,d".format(artist.followersCount),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text("Followers", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "%,d".format(artist.monthlyListeners),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text("Monthly Listeners", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.selectInsightsArtist(artist.id)
+                                viewModel.navigateTo(Screen.Insights)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Equalizer, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("View ${artist.artistName}'s Streaming Insights")
+                        }
+
+                        if (!artist.verified) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = { showVerificationModal = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Subscribe for Blue Verification Badge (MK 3,000)", color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+            // Songs Title
+            item {
+                Text(
+                    text = "Discography & Tracks (${artistSongs.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = artist.artistName,
-                            color = ZestWhite,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
+            // Songs list
+            items(artistSongs, key = { it.id }) { song ->
+                val isCurrent = currentSong?.id == song.id
+                val isLiked = likedSongIds.contains(song.id)
+
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isCurrent) ZestOrange.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.playSong(song) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverArtwork(
+                            coverUrl = song.coverUrl,
+                            title = song.title,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(8.dp))
                         )
-                        if (artist.verified) {
-                            Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = song.title,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isCurrent) ZestOrange else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${song.genre} • ${song.durationSeconds / 60}:%02d".format(song.durationSeconds % 60),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        IconButton(onClick = { viewModel.toggleLike(song) }) {
                             Icon(
-                                imageVector = Icons.Default.Verified,
-                                contentDescription = "Verified Artist",
-                                tint = ZestCyan,
+                                imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Like",
+                                tint = if (isLiked) ZestOrange else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                    }
 
-                    Text(
-                        text = "${artist.primaryGenre} • ${artist.topCity}, Malawi",
-                        color = ZestTextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-        }
-
-        // Stats Bar (Followers, Listeners, Streams)
-        item {
-            GlassBox(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    ArtistStatColumn(
-                        label = "Followers",
-                        value = "${artist.followersCount / 1000}k"
-                    )
-                    ArtistStatColumn(
-                        label = "Monthly",
-                        value = "${artist.monthlyListeners / 1000}k"
-                    )
-                    ArtistStatColumn(
-                        label = "Tracks",
-                        value = "${artistSongs.size}"
-                    )
-                    ArtistStatColumn(
-                        label = "Top City",
-                        value = artist.topCity
-                    )
-                }
-            }
-        }
-
-        // Action row: Play All, Follow button
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = { viewModel.toggleArtistFollow(artist.id) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (artist.isFollowed) ZestNavySurfaceElevated else ZestBluePrimary,
-                        contentColor = if (artist.isFollowed) ZestCyan else ZestWhite
-                    ),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Icon(
-                        imageVector = if (artist.isFollowed) Icons.Default.Check else Icons.Default.PersonAdd,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (artist.isFollowed) "Following" else "Follow Artist")
-                }
-
-                FilledIconButton(
-                    onClick = {
-                        if (artistSongs.isNotEmpty()) {
-                            viewModel.playSong(artistSongs.first(), artistSongs)
+                        IconButton(onClick = { viewModel.downloadSong(song) }) {
+                            Icon(
+                                imageVector = Icons.Default.FileDownload,
+                                contentDescription = "Download Offline",
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                    },
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = ZestCyan,
-                        contentColor = ZestNavyDark
-                    ),
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Play Artist Tracks",
-                        modifier = Modifier.size(28.dp)
-                    )
+
+                        IconButton(onClick = {
+                            if (isCurrent) viewModel.togglePlayPause() else viewModel.playSong(song)
+                        }) {
+                            Icon(
+                                imageVector = if (isCurrent && isPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
+                                contentDescription = "Play",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
                 }
             }
-        }
 
-        // Bio section
-        item {
-            GlassBox(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "About ${artist.artistName}",
-                        color = ZestBlueLighter,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = artist.bio,
-                        color = ZestTextPrimary,
-                        fontSize = 13.sp,
-                        lineHeight = 20.sp
-                    )
-                }
-            }
-        }
-
-        // Artist Songs / Discography Header
-        item {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Popular Tracks (${artistSongs.size})",
-                color = ZestWhite,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-
-        // Songs list
-        if (artistSongs.isEmpty()) {
             item {
-                Text(
-                    text = "No songs uploaded yet for this artist.",
-                    color = ZestTextTertiary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-            }
-        } else {
-            items(artistSongs) { song ->
-                val isSongPlaying = currentPlayingSong?.id == song.id && isPlaying
-                SongRowItem(
-                    song = song,
-                    isPlaying = isSongPlaying,
-                    onSongClick = { viewModel.openSongDetails(song) },
-                    onPlayClick = {
-                        if (isSongPlaying) viewModel.togglePlayPause() else viewModel.playSong(song, artistSongs)
-                    },
-                    onLikeClick = { viewModel.toggleLike(song) },
-                    onMoreClick = { viewModel.openSongDetails(song) },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
+                Spacer(modifier = Modifier.height(80.dp))
             }
         }
-    }
-}
-
-@Composable
-fun ArtistStatColumn(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            color = ZestWhite,
-            fontWeight = FontWeight.Bold,
-            fontSize = 15.sp
-        )
-        Text(
-            text = label,
-            color = ZestTextSecondary,
-            fontSize = 11.sp
-        )
     }
 }
