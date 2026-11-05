@@ -228,7 +228,18 @@ fun PersistentBottomSheetPlayer(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Animated live sound wave line indicator
+                AnimatedAudioLineWave(
+                    isPlaying = isPlaying,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(30.dp),
+                    color = ZestCyan
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Playback Controls
                 Row(
@@ -367,14 +378,24 @@ fun PersistentBottomSheetPlayer(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = song.title,
-                                color = ZestWhite,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = song.title,
+                                    color = ZestWhite,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                AnimatedAudioWaveIndicator(
+                                    isPlaying = isPlaying,
+                                    color = ZestCyan,
+                                    maxHeight = 13.dp,
+                                    barWidth = 2.5.dp
+                                )
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = song.artistName,

@@ -5,6 +5,9 @@ import androidx.room.PrimaryKey
 import com.example.data.model.Artist
 import com.example.data.model.ArtistMessage
 import com.example.data.model.MessageCategory
+import com.example.data.model.MonetizationApplication
+import com.example.data.model.MonetizationStatus
+import com.example.data.model.ArtistMonetizationRecord
 import com.example.data.model.Song
 import com.example.data.model.VerificationRequest
 import com.example.data.model.VerificationStatus
@@ -37,7 +40,7 @@ data class SongEntity(
         artistId = artistId,
         artistName = artistName,
         albumId = albumId,
-        coverUrl = coverUrl,
+        coverUrl = coverUrl?.takeIf { it.isNotBlank() } ?: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&q=80",
         audioUrl = audioUrl,
         durationSeconds = durationSeconds,
         playsCount = playsCount,
@@ -59,7 +62,7 @@ data class SongEntity(
             artistId = song.artistId,
             artistName = song.artistName,
             albumId = song.albumId,
-            coverUrl = song.coverUrl,
+            coverUrl = song.effectiveCoverUrl,
             audioUrl = song.audioUrl,
             durationSeconds = song.durationSeconds,
             playsCount = song.playsCount,
@@ -232,4 +235,114 @@ data class ArtistMessageEntity(
         )
     }
 }
+
+@Entity(tableName = "monetization_applications")
+data class MonetizationApplicationEntity(
+    @PrimaryKey val id: String,
+    val artistId: String,
+    val artistName: String,
+    val artistEmail: String,
+    val followersCount: Int,
+    val totalListeners: Long,
+    val primaryGenre: String = "Afro-Pop",
+    val contactPhone: String,
+    val mobileMoneyProvider: String,
+    val nationalIdOrPassport: String = "",
+    val statementNote: String = "",
+    val status: String = "PENDING_REVIEW",
+    val appliedAt: String = "Today",
+    val reviewedAt: String? = null,
+    val reviewedBy: String? = null,
+    val adminNotes: String? = null
+) {
+    fun toModel(): MonetizationApplication = MonetizationApplication(
+        id = id,
+        artistId = artistId,
+        artistName = artistName,
+        artistEmail = artistEmail,
+        followersCount = followersCount,
+        totalListeners = totalListeners,
+        primaryGenre = primaryGenre,
+        contactPhone = contactPhone,
+        mobileMoneyProvider = mobileMoneyProvider,
+        nationalIdOrPassport = nationalIdOrPassport,
+        statementNote = statementNote,
+        status = runCatching { MonetizationStatus.valueOf(status) }.getOrDefault(MonetizationStatus.PENDING_REVIEW),
+        appliedAt = appliedAt,
+        reviewedAt = reviewedAt,
+        reviewedBy = reviewedBy,
+        adminNotes = adminNotes
+    )
+
+    companion object {
+        fun fromModel(model: MonetizationApplication): MonetizationApplicationEntity = MonetizationApplicationEntity(
+            id = model.id,
+            artistId = model.artistId,
+            artistName = model.artistName,
+            artistEmail = model.artistEmail,
+            followersCount = model.followersCount,
+            totalListeners = model.totalListeners,
+            primaryGenre = model.primaryGenre,
+            contactPhone = model.contactPhone,
+            mobileMoneyProvider = model.mobileMoneyProvider,
+            nationalIdOrPassport = model.nationalIdOrPassport,
+            statementNote = model.statementNote,
+            status = model.status.name,
+            appliedAt = model.appliedAt,
+            reviewedAt = model.reviewedAt,
+            reviewedBy = model.reviewedBy,
+            adminNotes = model.adminNotes
+        )
+    }
+}
+
+@Entity(tableName = "artist_monetization")
+data class ArtistMonetizationEntity(
+    @PrimaryKey val artistId: String,
+    val status: String = "NOT_ELIGIBLE",
+    val isMonetized: Boolean = false,
+    val followersCount: Int = 0,
+    val totalListeners: Long = 0L,
+    val approvedAt: String? = null,
+    val approvedBy: String? = null,
+    val suspendedAt: String? = null,
+    val suspensionReason: String? = null,
+    val totalEarningsMwk: Double = 0.0,
+    val availableBalanceMwk: Double = 0.0,
+    val totalWithdrawnMwk: Double = 0.0
+) {
+    fun toModel(history: List<MonetizationApplication> = emptyList()): ArtistMonetizationRecord = ArtistMonetizationRecord(
+        artistId = artistId,
+        status = runCatching { MonetizationStatus.valueOf(status) }.getOrDefault(MonetizationStatus.NOT_ELIGIBLE),
+        isMonetized = isMonetized,
+        followersCount = followersCount,
+        totalListeners = totalListeners,
+        approvedAt = approvedAt,
+        approvedBy = approvedBy,
+        suspendedAt = suspendedAt,
+        suspensionReason = suspensionReason,
+        totalEarningsMwk = totalEarningsMwk,
+        availableBalanceMwk = availableBalanceMwk,
+        totalWithdrawnMwk = totalWithdrawnMwk,
+        applicationHistory = history
+    )
+
+    companion object {
+        fun fromModel(model: ArtistMonetizationRecord): ArtistMonetizationEntity = ArtistMonetizationEntity(
+            artistId = model.artistId,
+            status = model.status.name,
+            isMonetized = model.isMonetized,
+            followersCount = model.followersCount,
+            totalListeners = model.totalListeners,
+            approvedAt = model.approvedAt,
+            approvedBy = model.approvedBy,
+            suspendedAt = model.suspendedAt,
+            suspensionReason = model.suspensionReason,
+            totalEarningsMwk = model.totalEarningsMwk,
+            availableBalanceMwk = model.availableBalanceMwk,
+            totalWithdrawnMwk = model.totalWithdrawnMwk
+        )
+    }
+}
+
 

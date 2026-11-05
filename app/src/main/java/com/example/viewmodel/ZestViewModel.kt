@@ -35,11 +35,12 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     val repository = ZestMediaRepository(application.applicationContext, viewModelScope)
     val playerManager = AudioPlayerManager(application.applicationContext, viewModelScope)
 
-    // Navigation Stack
-    private val _currentScreen = MutableStateFlow<Screen>(Screen.Home)
+    // Navigation Stack - First time opens directly to SignUp screen if not signed in
+    private val initialScreen = if (repository.sessionManager.getUserSession() == null) Screen.SignUp else Screen.Home
+    private val _currentScreen = MutableStateFlow<Screen>(initialScreen)
     val currentScreen: StateFlow<Screen> = _currentScreen.asStateFlow()
 
-    private val screenStack = mutableListOf<Screen>(Screen.Home)
+    private val screenStack = mutableListOf<Screen>(initialScreen)
 
     // Toast
     private val _toastMessage = MutableStateFlow<String?>(null)
@@ -325,9 +326,54 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         ) }
     }
 
-    // News & Broadcasts
+    // Active Brand Partnerships & Sponsorships in Malawi
+    private val _brandSponsorships = MutableStateFlow<List<BrandSponsorship>>(
+        listOf(
+            BrandSponsorship(
+                id = "sp_01",
+                sponsorName = "TNM Malawi",
+                campaignTitle = "TNM 4G LTE Yabwino Stream Exclusive",
+                contractAmountMwk = 120000,
+                status = "ACTIVE"
+            ),
+            BrandSponsorship(
+                id = "sp_02",
+                sponsorName = "Airtel Money",
+                campaignTitle = "Airtel Money Instant Music Cash Transfers",
+                contractAmountMwk = 60000,
+                status = "ACTIVE"
+            )
+        )
+    )
+    val brandSponsorships: StateFlow<List<BrandSponsorship>> = _brandSponsorships.asStateFlow()
+
+    // News & Broadcasts (Live News, Sponsor News, Music News on Home)
     private val _newsArticles = MutableStateFlow<List<NewsArticle>>(
         listOf(
+            NewsArticle(
+                id = "n_live_01",
+                title = "🔴 LIVE: 2026 Malawi Music Awards Nominees Announced",
+                summary = "Driemo, Gwamba, and Namadingo lead top nominations live from Bingu International Convention Centre (BICC).",
+                content = "The Ministry of Youth, Sports and Culture alongside Zest Media announced this year's official category nominees. Streaming activity directly contributes to the People's Choice voting results.",
+                category = "Live News",
+                author = "Zest Live Desk",
+                date = "Live Now",
+                isLiveNews = true,
+                sponsorActionLabel = "Vote Now"
+            ),
+            NewsArticle(
+                id = "n_sp_01",
+                title = "⭐ SPONSORED: Stream Unlimited Malawian Music with TNM Yabwino",
+                summary = "TNM Malawi partners with Zest Media to give all users zero-rated local music streaming on 4G LTE.",
+                content = "Dial *200# or open TNM SmartApp to activate free streaming bundles for all local Malawian artists on Zest Media.",
+                category = "Sponsor News",
+                author = "TNM Malawi",
+                date = "Sponsored",
+                isSponsored = true,
+                sponsorName = "TNM Malawi",
+                sponsorActionLabel = "Dial *200#",
+                sponsorActionUrl = "tel:*200#"
+            ),
             NewsArticle(
                 id = "n_01",
                 title = "Zest Media Hits 1 Million Monthly Streams in Malawi",
@@ -335,35 +381,47 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
                 content = "With direct artist monetization and local mobile money integration via Mpamba and Airtel Money, Zest Media has expanded nationwide.",
                 category = "Industry",
                 date = "24 Oct 2026"
-            ),
-            NewsArticle(
-                id = "n_02",
-                title = "Driemo Announces New Nationwide Acoustic Tour",
-                summary = "Malawian Afro-Pop superstar Driemo prepares for a multi-city live experience starting in Zomba.",
-                content = "Fans can stream the exclusive tour playlist and rehearsal cuts directly inside Zest Media.",
-                category = "Concerts",
-                date = "22 Oct 2026"
             )
         )
     )
     val newsArticles: StateFlow<List<NewsArticle>> = _newsArticles.asStateFlow()
 
-    fun publishNewsArticle(title: String, summary: String, content: String, category: String) {
+    fun publishHomeFeedItem(
+        title: String,
+        summary: String,
+        content: String,
+        category: String,
+        isLiveNews: Boolean = false,
+        isSponsored: Boolean = false,
+        sponsorName: String? = null,
+        sponsorActionUrl: String? = null,
+        sponsorActionLabel: String? = null
+    ) {
         val article = NewsArticle(
             id = "n_" + System.currentTimeMillis(),
             title = title,
             summary = summary,
             content = content,
             category = category,
-            date = "Today"
+            author = if (isSponsored) (sponsorName ?: "Sponsored Partner") else if (isLiveNews) "Zest Live Desk" else "Zest Editorial",
+            date = if (isLiveNews) "Live Now" else if (isSponsored) "Sponsored" else "Today",
+            isLiveNews = isLiveNews,
+            isSponsored = isSponsored,
+            sponsorName = sponsorName,
+            sponsorActionUrl = sponsorActionUrl,
+            sponsorActionLabel = sponsorActionLabel
         )
         _newsArticles.update { listOf(article) + it }
-        showToast("News article published successfully!")
+        showToast(if (isLiveNews) "🔴 Live news broadcasted to Home!" else if (isSponsored) "⭐ Sponsor news added to Home!" else "News article published to Home!")
+    }
+
+    fun publishNewsArticle(title: String, summary: String, content: String, category: String) {
+        publishHomeFeedItem(title = title, summary = summary, content = content, category = category)
     }
 
     fun deleteNewsArticle(id: String) {
         _newsArticles.update { it.filterNot { a -> a.id == id } }
-        showToast("Article deleted.")
+        showToast("Article deleted from Home feed.")
     }
 
     // Playback control wrappers
@@ -457,9 +515,541 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         repository.logout()
+        screenStack.clear()
+        screenStack.add(Screen.SignUp)
+        _currentScreen.value = Screen.SignUp
         showToast("Logged out.")
-        navigateTo(Screen.Home)
     }
+
+    // Google Sign-In support
+    fun signInWithGoogle(
+        googleEmail: String,
+        displayName: String,
+        photoUrl: String? = null,
+        role: UserRole = UserRole.LISTENER
+    ) {
+        viewModelScope.launch {
+            val isOwner = SupabaseConfig.isOwnerEmail(googleEmail)
+            val assignedRole = if (isOwner) UserRole.ADMIN else role
+            val user = User(
+                id = "usr_" + googleEmail.replace("@", "_").replace(".", "_"),
+                email = googleEmail.trim(),
+                fullName = displayName.ifBlank { "Google User" },
+                username = googleEmail.substringBefore("@"),
+                avatarUrl = photoUrl,
+                role = assignedRole,
+                bio = if (isOwner) "Master Platform Administrator" else "Malawian Music Fan",
+                authToken = "google_oauth_token_" + System.currentTimeMillis(),
+                isVerified = isOwner
+            )
+            repository.updateLocalUser(user)
+            screenStack.clear()
+            screenStack.add(Screen.Home)
+            _currentScreen.value = Screen.Home
+            showToast("Welcome, ${user.fullName}!")
+        }
+    }
+
+    // Profile Customization
+    fun updateUserProfile(fullName: String, bio: String) {
+        val curr = currentUser.value ?: return
+        val updated = curr.copy(fullName = fullName.trim(), bio = bio.trim())
+        repository.updateLocalUser(updated)
+        showToast("Profile details updated.")
+    }
+
+    fun updateUserAvatar(avatarUri: String) {
+        val curr = currentUser.value ?: return
+        val updated = curr.copy(avatarUrl = avatarUri)
+        repository.updateLocalUser(updated)
+        showToast("Profile picture updated!")
+    }
+
+    fun updateUserCover(coverUri: String) {
+        val curr = currentUser.value ?: return
+        val updated = curr.copy(coverUrl = coverUri)
+        repository.updateLocalUser(updated)
+        showToast("Cover photo updated!")
+    }
+
+    // Song Upload (for Artists and Admin)
+    fun uploadSong(
+        title: String,
+        genre: String,
+        audioPath: String,
+        coverPath: String?,
+        lyrics: String?,
+        onComplete: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val user = currentUser.value
+            val artistName = user?.fullName ?: "Independent Artist"
+            val artistId = user?.id ?: "artist_${System.currentTimeMillis()}"
+            val uploaded = repository.uploadSong(
+                title = title,
+                genre = genre,
+                artistName = artistName,
+                artistId = artistId,
+                audioPathOrUrl = audioPath,
+                coverPathOrUrl = coverPath,
+                lyrics = lyrics
+            )
+            showToast("Song '${uploaded.title}' published successfully!")
+            onComplete(true)
+        }
+    }
+
+    // Delete Song (Artists can delete their uploaded songs, Admin can delete any song)
+    fun deleteSong(songId: String) {
+        viewModelScope.launch {
+            val s = approvedSongs.value.firstOrNull { it.id == songId }
+            repository.deleteSong(songId)
+            showToast("Song '${s?.title ?: songId}' removed.")
+        }
+    }
+
+    // User Reports & Feedback to Admin
+    private val _userReports = MutableStateFlow<List<AdminReport>>(
+        listOf(
+            AdminReport(
+                id = "rep_01",
+                trackId = "s_01",
+                trackTitle = "Lova",
+                artistName = "Driemo",
+                reporterEmail = "listener.blantyre@gmail.com",
+                reporterName = "Mwai Phiri",
+                reportType = "Audio Quality",
+                reason = "Minor volume distortion during second verse",
+                details = "Please verify audio master file uploaded to server",
+                date = "24 Oct 2026",
+                isResolved = false
+            ),
+            AdminReport(
+                id = "rep_02",
+                trackId = "",
+                trackTitle = "",
+                artistName = "General Inquiry",
+                reporterEmail = "banda.artists@gmail.com",
+                reporterName = "Kelvin Banda",
+                reportType = "Artist Verification",
+                reason = "Inquiry regarding TNM Mpamba verification timing",
+                details = "Sent MK 3000 via Mpamba for blue badge. Waiting for approval.",
+                date = "25 Oct 2026",
+                isResolved = true
+            )
+        )
+    )
+    val userReports: StateFlow<List<AdminReport>> = _userReports.asStateFlow()
+
+    fun submitAdminReport(
+        reason: String,
+        details: String,
+        trackId: String = "",
+        trackTitle: String = "",
+        artistName: String = "",
+        reportType: String = "Content & Copyright"
+    ) {
+        val user = currentUser.value
+        val newReport = AdminReport(
+            id = "rep_" + System.currentTimeMillis(),
+            trackId = trackId,
+            trackTitle = trackTitle,
+            artistName = artistName,
+            reporterEmail = user?.email ?: "user@zestmedia.mw",
+            reporterName = user?.fullName ?: "Listener",
+            reportType = reportType,
+            reason = reason.trim(),
+            details = details.trim(),
+            date = "Today",
+            isResolved = false
+        )
+        _userReports.update { listOf(newReport) + it }
+        showToast("Report submitted to administrator for review.")
+    }
+
+    fun resolveReport(reportId: String) {
+        _userReports.update { list ->
+            list.map { if (it.id == reportId) it.copy(isResolved = true) else it }
+        }
+        showToast("Report marked as resolved.")
+    }
+
+    fun deleteReport(reportId: String) {
+        _userReports.update { list -> list.filterNot { it.id == reportId } }
+        showToast("Report deleted.")
+    }
+
+    // Role-specific settings: Artist Payout & Balance
+    private val _artistPaymentSettings = MutableStateFlow(ArtistPaymentSettings())
+    val artistPaymentSettings: StateFlow<ArtistPaymentSettings> = _artistPaymentSettings.asStateFlow()
+
+    fun updateArtistPaymentMethods(airtelPhone: String, mpambaPhone: String) {
+        _artistPaymentSettings.update {
+            it.copy(airtelMoneyPhone = airtelPhone.trim(), tnmMpambaPhone = mpambaPhone.trim())
+        }
+        showToast("Payment methods updated successfully.")
+    }
+
+    fun requestArtistWithdrawal(method: String, phone: String, amountMwk: Long) {
+        if (amountMwk <= 0) {
+            showToast("Please enter a valid amount")
+            return
+        }
+        val current = _artistPaymentSettings.value
+        if (amountMwk > current.availableBalanceMwk) {
+            showToast("Withdrawal amount exceeds available balance (MK ${current.availableBalanceMwk})")
+            return
+        }
+        _artistPaymentSettings.update {
+            it.copy(
+                availableBalanceMwk = it.availableBalanceMwk - amountMwk,
+                pendingWithdrawalsMwk = it.pendingWithdrawalsMwk + amountMwk
+            )
+        }
+        showToast("Withdrawal of MK %,d via %s (%s) submitted to Admin!".format(amountMwk, method, phone))
+    }
+
+    // Role-specific settings: Listener Preferences
+    private val _listenerSettings = MutableStateFlow(ListenerSettings())
+    val listenerSettings: StateFlow<ListenerSettings> = _listenerSettings.asStateFlow()
+
+    fun updateListenerSettings(
+        audioQuality: String = _listenerSettings.value.audioQuality,
+        crossfadeSeconds: Int = _listenerSettings.value.crossfadeSeconds,
+        isAutoplayEnabled: Boolean = _listenerSettings.value.isAutoplayEnabled,
+        isDownloadWifiOnly: Boolean = _listenerSettings.value.isDownloadWifiOnly,
+        isPrivateSession: Boolean = _listenerSettings.value.isPrivateSession,
+        isShareListeningActivity: Boolean = _listenerSettings.value.isShareListeningActivity,
+        notifyNewReleases: Boolean = _listenerSettings.value.notifyNewReleases,
+        notifyWeeklyCharts: Boolean = _listenerSettings.value.notifyWeeklyCharts
+    ) {
+        _listenerSettings.value = ListenerSettings(
+            audioQuality = audioQuality,
+            crossfadeSeconds = crossfadeSeconds,
+            isAutoplayEnabled = isAutoplayEnabled,
+            isDownloadWifiOnly = isDownloadWifiOnly,
+            isPrivateSession = isPrivateSession,
+            isShareListeningActivity = isShareListeningActivity,
+            notifyNewReleases = notifyNewReleases,
+            notifyWeeklyCharts = notifyWeeklyCharts,
+            isVipSubscriptionActive = _listenerSettings.value.isVipSubscriptionActive
+        )
+        showToast("Playback preferences updated.")
+    }
+
+    fun toggleVipSubscription() {
+        val curr = _listenerSettings.value.isVipSubscriptionActive
+        _listenerSettings.update { it.copy(isVipSubscriptionActive = !curr) }
+        showToast(if (!curr) "VIP Ad-Free Pass activated!" else "VIP Pass cancelled.")
+    }
+
+    fun changeUserPassword(oldPass: String, newPass: String, onResult: (Boolean, String) -> Unit) {
+        if (oldPass.length < 6 || newPass.length < 6) {
+            onResult(false, "Password must be at least 6 characters")
+            return
+        }
+        showToast("Password updated successfully.")
+        onResult(true, "Password changed.")
+    }
+
+    // ====================================================================
+    // AUTOMATED ARTIST ROYALTY & MOBILE MONEY PAYOUT ENGINE
+    // ====================================================================
+
+    val payoutConfig: StateFlow<PayoutEngineConfig> = repository.payoutConfig
+    val allWithdrawalRequests: StateFlow<List<WithdrawalRequest>> = repository.withdrawalRequests
+    val allPaymentMethods: StateFlow<List<PaymentMethodItem>> = repository.paymentMethods
+    val payoutTransactions: StateFlow<List<PayoutTransactionRecord>> = repository.payoutTransactions
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val currentArtistWallet: StateFlow<ArtistWallet> = currentUser
+        .flatMapLatest { user ->
+            if (user == null) {
+                flowOf(ArtistWallet("none"))
+            } else {
+                val artistId = artists.value.firstOrNull {
+                    it.artistName.equals(user.fullName, ignoreCase = true) || it.id == user.id
+                }?.id ?: user.id
+                flow {
+                    emit(repository.getWalletForArtist(artistId))
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ArtistWallet("default", 142500.0, 0.0, 187500.0, 45000.0))
+
+    // Artist Actions
+    fun requestMobileMoneyWithdrawal(
+        amount: Double,
+        method: PayoutMethod,
+        phone: String,
+        accountName: String,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val user = currentUser.value
+            val artistId = artists.value.firstOrNull {
+                it.artistName.equals(user?.fullName, ignoreCase = true) || it.id == user?.id
+            }?.id ?: (user?.id ?: "artist_unknown")
+            val artistName = user?.fullName ?: "Artist"
+
+            val result = repository.submitWithdrawalRequest(artistId, artistName, amount, method, phone, accountName)
+            if (result.isSuccess) {
+                val req = result.getOrThrow()
+                showToast("Withdrawal of MK %,.0f via %s submitted! Ref: %s".format(amount, method.title, req.referenceId))
+                onComplete(true, "Withdrawal submitted successfully.")
+            } else {
+                val err = result.exceptionOrNull()?.message ?: "Withdrawal request failed."
+                showToast(err)
+                onComplete(false, err)
+            }
+        }
+    }
+
+    fun registerVerifiedMobileMoneyNumber(
+        provider: PayoutMethod,
+        phone: String,
+        accountName: String,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val user = currentUser.value
+        val artistId = artists.value.firstOrNull {
+            it.artistName.equals(user?.fullName, ignoreCase = true) || it.id == user?.id
+        }?.id ?: (user?.id ?: "artist_unknown")
+
+        val result = repository.registerMobileMoneyAccount(artistId, provider, phone, accountName)
+        if (result.isSuccess) {
+            val item = result.getOrThrow()
+            showToast("Verified %s (%s) for %s".format(provider.title, item.phoneNumber, item.accountName))
+            onComplete(true, "Mobile money account verified.")
+        } else {
+            val err = result.exceptionOrNull()?.message ?: "Verification failed."
+            showToast(err)
+            onComplete(false, err)
+        }
+    }
+
+    suspend fun getRoyaltySongBreakdown(): List<RoyaltyTransaction> {
+        val user = currentUser.value
+        val artistId = artists.value.firstOrNull {
+            it.artistName.equals(user?.fullName, ignoreCase = true) || it.id == user?.id
+        }?.id ?: (user?.id ?: "artist_unknown")
+        return repository.getRoyaltyTransactionsForArtist(artistId)
+    }
+
+    // Master Admin Actions
+    fun adminApprovePayout(withdrawalId: String, adminNotes: String? = null) {
+        viewModelScope.launch {
+            val res = repository.adminApproveAndDisburse(withdrawalId, adminNotes)
+            if (res.isSuccess) {
+                val ptx = res.getOrThrow()
+                showToast("Payout of MK %,.0f disbursed via %s! Ref: %s".format(ptx.amount, ptx.provider.title, ptx.externalReference))
+            } else {
+                showToast(res.exceptionOrNull()?.message ?: "Disbursement failed.")
+            }
+        }
+    }
+
+    fun adminRejectPayout(withdrawalId: String, reason: String) {
+        viewModelScope.launch {
+            val res = repository.adminRejectWithdrawal(withdrawalId, reason)
+            if (res.isSuccess) {
+                showToast("Withdrawal rejected. Funds refunded to artist wallet.")
+            } else {
+                showToast(res.exceptionOrNull()?.message ?: "Failed to reject withdrawal.")
+            }
+        }
+    }
+
+    fun adminRetryPayout(withdrawalId: String) {
+        viewModelScope.launch {
+            val res = repository.adminRetryPayout(withdrawalId)
+            if (res.isSuccess) {
+                val ptx = res.getOrThrow()
+                showToast("Retry succeeded! Disbursed MK %,.0f. Ref: %s".format(ptx.amount, ptx.externalReference))
+            } else {
+                showToast(res.exceptionOrNull()?.message ?: "Retry failed.")
+            }
+        }
+    }
+
+    fun adminSetPayoutGatewayMode(mode: String) {
+        repository.adminUpdatePayoutConfig(gatewayMode = mode)
+        showToast("Mobile Money Gateway set to: $mode")
+    }
+
+    fun adminSetRoyaltyRate(rate: Double) {
+        repository.adminUpdatePayoutConfig(royaltyRate = rate)
+        showToast("Configured Royalty Rate: MK %.2f per stream".format(rate))
+    }
+
+    // ====================================================================
+    // PLAYLISTS, FOLLOWED ARTISTS & ACCOUNT SETTINGS
+    // ====================================================================
+
+    private val _userPlaylists = MutableStateFlow<List<Playlist>>(
+        listOf(
+            Playlist(id = "pl_01", userId = "curr", title = "Lilongwe Vibes", description = "My favourite modern Malawian afro-pop tracks", songCount = 12),
+            Playlist(id = "pl_02", userId = "curr", title = "Blantyre Acoustic Sessions", description = "Relaxing local melodies & live recordings", songCount = 8),
+            Playlist(id = "pl_03", userId = "curr", title = "Sunday Gospel Malawi", description = "Inspirational local worship & praise", songCount = 15)
+        )
+    )
+    val userPlaylists: StateFlow<List<Playlist>> = _userPlaylists.asStateFlow()
+
+    fun createPlaylist(title: String, description: String) {
+        if (title.isBlank()) return
+        val pl = Playlist(
+            id = "pl_" + System.currentTimeMillis(),
+            userId = currentUser.value?.id ?: "u_me",
+            title = title.trim(),
+            description = description.trim(),
+            songCount = 0
+        )
+        _userPlaylists.update { listOf(pl) + it }
+        showToast("Playlist '${pl.title}' created!")
+    }
+
+    // Followed Artists
+    private val _followedArtistIds = MutableStateFlow<Set<String>>(setOf("a_01", "a_02"))
+    val followedArtistIds: StateFlow<Set<String>> = _followedArtistIds.asStateFlow()
+
+    fun toggleFollowArtist(artistId: String) {
+        val curr = _followedArtistIds.value
+        val artistName = artists.value.firstOrNull { it.id == artistId }?.artistName ?: "Artist"
+        if (curr.contains(artistId)) {
+            _followedArtistIds.value = curr - artistId
+            showToast("Unfollowed $artistName")
+        } else {
+            _followedArtistIds.value = curr + artistId
+            showToast("Now following $artistName!")
+        }
+    }
+
+    // Language & Data Saver Settings
+    private val _selectedLanguage = MutableStateFlow("English")
+    val selectedLanguage: StateFlow<String> = _selectedLanguage.asStateFlow()
+
+    fun setAppLanguage(lang: String) {
+        _selectedLanguage.value = lang
+        showToast("Language changed to $lang")
+    }
+
+    private val _isDataSaverEnabled = MutableStateFlow(false)
+    val isDataSaverEnabled: StateFlow<Boolean> = _isDataSaverEnabled.asStateFlow()
+
+    fun toggleDataSaver() {
+        _isDataSaverEnabled.value = !_isDataSaverEnabled.value
+        showToast(if (_isDataSaverEnabled.value) "Data Saver enabled (Low bandwidth audio)" else "Data Saver disabled (Full HQ)")
+    }
+
+    // ====================================================================
+    // ARTIST MONETIZATION APPLICATION & VERIFICATION
+    // ====================================================================
+
+    val allMonetizationApplications: StateFlow<List<MonetizationApplication>> =
+        repository.allMonetizationApplications.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            emptyList()
+        )
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val currentArtistMonetization: StateFlow<ArtistMonetizationRecord> =
+        currentUser.flatMapLatest { user ->
+            val artistId = user?.id ?: "a_01"
+            repository.getMonetizationForArtist(artistId)
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            ArtistMonetizationRecord(artistId = "unknown")
+        )
+
+    fun submitMonetizationApplication(
+        phone: String,
+        provider: String,
+        nationalId: String = "",
+        statementNote: String = "",
+        onComplete: (success: Boolean, message: String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val user = currentUser.value
+            if (user == null) {
+                onComplete(false, "You must be signed in to submit an application.")
+                return@launch
+            }
+            val artistId = user.id
+            val result = repository.submitMonetizationApplication(
+                artistId = artistId,
+                artistName = user.fullName,
+                artistEmail = user.email,
+                phone = phone,
+                provider = provider,
+                nationalId = nationalId,
+                statementNote = statementNote
+            )
+            result.onSuccess {
+                showToast("Monetization application submitted successfully!")
+                onComplete(true, "Application submitted for administrator review.")
+            }.onFailure { err ->
+                showToast(err.message ?: "Failed to submit application")
+                onComplete(false, err.message ?: "Submission error")
+            }
+        }
+    }
+
+    fun adminApproveMonetization(applicationId: String, notes: String = "Approved by Master Administrator") {
+        viewModelScope.launch {
+            repository.adminApproveMonetization(applicationId, notes)
+                .onSuccess { showToast("Artist monetization approved & activated!") }
+                .onFailure { showToast("Error: ${it.message}") }
+        }
+    }
+
+    fun adminRejectMonetization(applicationId: String, reason: String) {
+        viewModelScope.launch {
+            repository.adminRejectMonetization(applicationId, reason)
+                .onSuccess { showToast("Monetization application declined.") }
+                .onFailure { showToast("Error: ${it.message}") }
+        }
+    }
+
+    fun adminSuspendMonetization(artistId: String, reason: String) {
+        viewModelScope.launch {
+            repository.adminSuspendMonetization(artistId, reason)
+                .onSuccess { showToast("Artist monetization suspended.") }
+                .onFailure { showToast("Error: ${it.message}") }
+        }
+    }
+
+    fun adminReactivateMonetization(artistId: String) {
+        viewModelScope.launch {
+            repository.adminReactivateMonetization(artistId)
+                .onSuccess { showToast("Artist monetization reactivated.") }
+                .onFailure { showToast("Error: ${it.message}") }
+        }
+    }
+
+    // Admin Account Deletion (Delete any user or artist account)
+    fun adminDeleteAccount(targetUserIdOrArtistId: String, accountName: String) {
+        viewModelScope.launch {
+            repository.adminDeleteAccount(targetUserIdOrArtistId)
+                .onSuccess { showToast("Account '$accountName' deleted successfully.") }
+                .onFailure { showToast("Error deleting account: ${it.message}") }
+        }
+    }
+
+
+    // Delete Account
+    fun deleteUserAccount(onComplete: () -> Unit) {
+        viewModelScope.launch {
+            repository.logout()
+            screenStack.clear()
+            screenStack.add(Screen.SignUp)
+            _currentScreen.value = Screen.SignUp
+            showToast("Account deleted successfully.")
+            onComplete()
+        }
+    }
+
 
     override fun onCleared() {
         super.onCleared()

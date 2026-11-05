@@ -6,12 +6,16 @@ data class User(
     val fullName: String,
     val username: String = "",
     val avatarUrl: String? = null,
+    val coverUrl: String? = null,
     val role: UserRole = UserRole.LISTENER,
     val bio: String = "",
     val authToken: String? = null,
     val isVerified: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
-)
+) {
+    val isArtist: Boolean get() = role == UserRole.ARTIST
+    val isAdmin: Boolean get() = role == UserRole.ADMIN
+}
 
 data class VerificationRequest(
     val id: String,
@@ -81,7 +85,11 @@ data class Song(
     val approved: Boolean = true,
     val isFeatured: Boolean = false,
     val lyrics: String? = null
-)
+) {
+    val effectiveCoverUrl: String
+        get() = coverUrl?.takeIf { it.isNotBlank() }
+            ?: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&q=80"
+}
 
 data class Album(
     val id: String,
@@ -145,11 +153,14 @@ data class AdminUser(
 
 data class AdminReport(
     val id: String,
-    val trackId: String,
-    val trackTitle: String,
-    val artistName: String,
-    val reporterEmail: String,
+    val trackId: String = "",
+    val trackTitle: String = "",
+    val artistName: String = "",
+    val reporterEmail: String = "",
+    val reporterName: String = "User",
+    val reportType: String = "Content & Copyright",
     val reason: String,
+    val details: String = "",
     val date: String = "Today",
     val isResolved: Boolean = false
 )
@@ -162,7 +173,22 @@ data class NewsArticle(
     val category: String = "Malawi Music",
     val author: String = "Zest Editorial",
     val date: String = "Today",
-    val imageUrl: String? = null
+    val imageUrl: String? = null,
+    val isLiveNews: Boolean = false,
+    val isSponsored: Boolean = false,
+    val sponsorName: String? = null,
+    val sponsorActionUrl: String? = null,
+    val sponsorActionLabel: String? = null
+)
+
+data class BrandSponsorship(
+    val id: String,
+    val sponsorName: String,
+    val campaignTitle: String,
+    val contractAmountMwk: Int,
+    val status: String = "ACTIVE",
+    val startDate: String = "01 Nov 2026",
+    val endDate: String = "30 Nov 2026"
 )
 
 enum class SleepTimerDuration(val minutes: Int, val label: String) {
@@ -181,7 +207,11 @@ data class AdMobConfig(
     val interstitialAdUnitId: String = "ca-app-pub-3940256099942544/1033173712",
     val isAdsEnabled: Boolean = true,
     val impressionsToday: Int = 1420,
-    val estimatedEarningsMwk: Int = 24500
+    val estimatedEarningsMwk: Int = 24500,
+    val sponsorshipRevenueMwk: Int = 180000,
+    val safeAdFilterStrict: Boolean = true,
+    val maxAdContentRating: String = "G",
+    val blockedSensualCategories: List<String> = listOf("Adult & Suggestive", "Sensual Content", "Dating & Romance", "Gambling & Betting")
 )
 
 data class MalawiSoundscapeCity(
@@ -239,4 +269,176 @@ enum class MessageCategory {
     ADVISORY,       // e.g. "Performance advisory & promotion tips"
     EXECUTIVE       // Direct notes from the Master Admin
 }
+
+data class ArtistPaymentSettings(
+    val airtelMoneyPhone: String = "0991234567",
+    val tnmMpambaPhone: String = "0881234567",
+    val availableBalanceMwk: Long = 142500L,
+    val pendingWithdrawalsMwk: Long = 0L
+)
+
+data class ListenerSettings(
+    val audioQuality: String = "High (320 kbps)",
+    val crossfadeSeconds: Int = 3,
+    val isAutoplayEnabled: Boolean = true,
+    val isDownloadWifiOnly: Boolean = true,
+    val isPrivateSession: Boolean = false,
+    val isShareListeningActivity: Boolean = true,
+    val notifyNewReleases: Boolean = true,
+    val notifyWeeklyCharts: Boolean = true,
+    val isVipSubscriptionActive: Boolean = false
+)
+
+data class ArtistWallet(
+    val artistId: String,
+    val availableBalance: Double = 0.0,
+    val pendingBalance: Double = 0.0,
+    val lifetimeEarnings: Double = 0.0,
+    val totalWithdrawn: Double = 0.0,
+    val currency: String = "MWK",
+    val isFrozen: Boolean = false,
+    val lastReconciledAt: String = "Today"
+)
+
+enum class PayoutMethod(val title: String, val network: String, val prefixHint: String) {
+    AIRTEL_MONEY("Airtel Money", "Airtel Malawi", "099 or 098"),
+    TNM_MPAMBA("TNM Mpamba", "TNM Malawi", "088 or 031")
+}
+
+data class PaymentMethodItem(
+    val id: String,
+    val artistId: String,
+    val provider: PayoutMethod,
+    val phoneNumber: String,
+    val accountName: String,
+    val isVerified: Boolean = false,
+    val isDefault: Boolean = false,
+    val verifiedAt: String? = null
+)
+
+data class RoyaltyTransaction(
+    val id: String,
+    val artistId: String,
+    val songId: String,
+    val songTitle: String,
+    val streamCount: Long,
+    val ratePerStream: Double = 3.50,
+    val grossAmountMwk: Double,
+    val netRoyaltyMwk: Double,
+    val periodLabel: String = "Current Cycle",
+    val date: String = "Today"
+)
+
+enum class WithdrawalStatus {
+    PENDING,
+    APPROVED,
+    PROCESSING,
+    COMPLETED,
+    REJECTED,
+    FAILED
+}
+
+data class WithdrawalRequest(
+    val id: String,
+    val artistId: String,
+    val artistName: String,
+    val amount: Double,
+    val paymentMethod: PayoutMethod,
+    val phoneNumber: String,
+    val accountHolderName: String,
+    val status: WithdrawalStatus = WithdrawalStatus.PENDING,
+    val referenceId: String,
+    val idempotencyKey: String,
+    val adminNotes: String? = null,
+    val failureReason: String? = null,
+    val retryEligible: Boolean = false,
+    val requestedAt: String = "Today",
+    val processedAt: String? = null
+)
+
+data class PayoutTransactionRecord(
+    val id: String,
+    val withdrawalId: String,
+    val provider: PayoutMethod,
+    val externalReference: String,
+    val amount: Double,
+    val status: String,
+    val gatewayMode: String = "SANDBOX",
+    val rawResponseSummary: String,
+    val timestamp: String = "Today"
+)
+
+data class PayoutEngineConfig(
+    val royaltyRatePerStream: Double = 3.50, // MWK 3.50 per valid verified stream
+    val minWithdrawalMwk: Double = 2000.0,
+    val gatewayMode: String = "SANDBOX", // "SANDBOX" (Certified Testnet) or "PRODUCTION" (Live B2C)
+    val airtelDisbursementsEnabled: Boolean = true,
+    val tnmMpambaDisbursementsEnabled: Boolean = true,
+    val autoDisburseApprovedUnderMwk: Double = 50000.0,
+    val requireAdminApprovalAboveMwk: Double = 100000.0
+)
+
+const val MIN_MONETIZATION_FOLLOWERS = 20_000
+const val MIN_MONETIZATION_LISTENERS = 800_000L
+
+enum class MonetizationStatus(val label: String) {
+    NOT_ELIGIBLE("Not Eligible"),
+    ELIGIBLE("Eligible to Apply"),
+    PENDING_REVIEW("Under Admin Review"),
+    APPROVED("Approved & Monetized"),
+    REJECTED("Application Declined"),
+    SUSPENDED("Monetization Suspended")
+}
+
+data class MonetizationApplication(
+    val id: String,
+    val artistId: String,
+    val artistName: String,
+    val artistEmail: String,
+    val followersCount: Int,
+    val totalListeners: Long,
+    val primaryGenre: String = "Afro-Pop",
+    val contactPhone: String,
+    val mobileMoneyProvider: String, // AIRTEL_MONEY or TNM_MPAMBA
+    val nationalIdOrPassport: String = "",
+    val statementNote: String = "",
+    val status: MonetizationStatus = MonetizationStatus.PENDING_REVIEW,
+    val appliedAt: String = "Today",
+    val reviewedAt: String? = null,
+    val reviewedBy: String? = null,
+    val adminNotes: String? = null
+)
+
+data class ArtistMonetizationRecord(
+    val artistId: String,
+    val status: MonetizationStatus = MonetizationStatus.NOT_ELIGIBLE,
+    val isMonetized: Boolean = false,
+    val followersCount: Int = 0,
+    val totalListeners: Long = 0L,
+    val approvedAt: String? = null,
+    val approvedBy: String? = null,
+    val suspendedAt: String? = null,
+    val suspensionReason: String? = null,
+    val totalEarningsMwk: Double = 0.0,
+    val availableBalanceMwk: Double = 0.0,
+    val totalWithdrawnMwk: Double = 0.0,
+    val applicationHistory: List<MonetizationApplication> = emptyList()
+) {
+    val isEligibleToApply: Boolean
+        get() = followersCount >= MIN_MONETIZATION_FOLLOWERS && totalListeners >= MIN_MONETIZATION_LISTENERS
+}
+
+data class MonetizationAuditAction(
+    val id: String,
+    val applicationId: String?,
+    val artistId: String,
+    val artistName: String,
+    val actionType: String,
+    val performedBy: String,
+    val notes: String = "",
+    val timestamp: String = "Today"
+)
+
+
+
 

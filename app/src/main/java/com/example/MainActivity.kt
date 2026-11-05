@@ -67,75 +67,85 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                Scaffold(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("main_activity_scaffold"),
-                    bottomBar = {
-                        // Show bottom navigation bar only for top-level screens
-                        val isBottomBarVisible = when (currentScreen) {
-                            Screen.Home, Screen.Search, Screen.Library, Screen.Insights, Screen.Profile -> true
-                            else -> false
-                        }
+            val currentUser by viewModel.currentUser.collectAsState()
+            val isOwner = viewModel.isPlatformOwner(currentUser)
+            val isArtist = currentUser != null && (currentUser?.isArtist == true || currentUser?.role == com.example.data.model.UserRole.ARTIST) && !isOwner
 
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            // Persistent Mini/Expanded Audio Player
-                            PersistentBottomSheetPlayer(viewModel = viewModel)
+            Scaffold(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("main_activity_scaffold"),
+                bottomBar = {
+                    // Show bottom navigation bar only for top-level screens
+                    val isBottomBarVisible = when (currentScreen) {
+                        Screen.Home, Screen.Search, Screen.Library, Screen.Insights, Screen.Profile -> true
+                        else -> false
+                    }
 
-                            if (isBottomBarVisible) {
-                                NavigationBar(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.testTag("main_navigation_bar")
-                                ) {
-                                    NavigationBarItem(
-                                        selected = currentScreen == Screen.Home,
-                                        onClick = { viewModel.navigateTo(Screen.Home) },
-                                        icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                                        label = { Text("Home", fontSize = 12.sp) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = ZestOrange,
-                                            selectedTextColor = ZestOrange,
-                                            indicatorColor = ZestOrange.copy(alpha = 0.15f)
-                                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Persistent Mini/Expanded Audio Player
+                        PersistentBottomSheetPlayer(viewModel = viewModel)
+
+                        if (isBottomBarVisible) {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.testTag("main_navigation_bar")
+                            ) {
+                                NavigationBarItem(
+                                    selected = currentScreen == Screen.Home,
+                                    onClick = { viewModel.navigateTo(Screen.Home) },
+                                    icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                                    label = { Text("Home", fontSize = 11.sp) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = ZestOrange,
+                                        selectedTextColor = ZestOrange,
+                                        indicatorColor = ZestOrange.copy(alpha = 0.15f)
                                     )
-                                    NavigationBarItem(
-                                        selected = currentScreen == Screen.Search,
-                                        onClick = { viewModel.navigateTo(Screen.Search) },
-                                        icon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                                        label = { Text("Search", fontSize = 12.sp) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = ZestOrange,
-                                            selectedTextColor = ZestOrange,
-                                            indicatorColor = ZestOrange.copy(alpha = 0.15f)
-                                        )
+                                )
+                                NavigationBarItem(
+                                    selected = currentScreen == Screen.Search,
+                                    onClick = { viewModel.navigateTo(Screen.Search) },
+                                    icon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                                    label = { Text("Search", fontSize = 11.sp) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = ZestOrange,
+                                        selectedTextColor = ZestOrange,
+                                        indicatorColor = ZestOrange.copy(alpha = 0.15f)
                                     )
-                                    NavigationBarItem(
-                                        selected = currentScreen == Screen.Library,
-                                        onClick = { viewModel.navigateTo(Screen.Library) },
-                                        icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "Library") },
-                                        label = { Text("Library", fontSize = 12.sp) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = ZestOrange,
-                                            selectedTextColor = ZestOrange,
-                                            indicatorColor = ZestOrange.copy(alpha = 0.15f)
-                                        )
+                                )
+                                NavigationBarItem(
+                                    selected = currentScreen == Screen.Library,
+                                    onClick = { viewModel.navigateTo(Screen.Library) },
+                                    icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "Library") },
+                                    label = { Text("Library", fontSize = 11.sp) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = ZestOrange,
+                                        selectedTextColor = ZestOrange,
+                                        indicatorColor = ZestOrange.copy(alpha = 0.15f)
                                     )
+                                )
+                                // Role-specific Insights tab:
+                                // Admin: Admin Insights
+                                // Artist: My Insights
+                                // Listener: Excluded from navigation
+                                if (isOwner) {
                                     NavigationBarItem(
                                         selected = currentScreen == Screen.Insights,
                                         onClick = { viewModel.navigateTo(Screen.Insights) },
-                                        icon = { Icon(Icons.Default.Equalizer, contentDescription = "Insights") },
-                                        label = { Text("Insights", fontSize = 12.sp) },
+                                        icon = { Icon(Icons.Default.QueryStats, contentDescription = "Admin Insights") },
+                                        label = { Text("Admin Insights", fontSize = 10.sp, maxLines = 1) },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = ZestOrange,
                                             selectedTextColor = ZestOrange,
                                             indicatorColor = ZestOrange.copy(alpha = 0.15f)
                                         )
                                     )
+                                } else if (isArtist) {
                                     NavigationBarItem(
-                                        selected = currentScreen == Screen.Profile,
-                                        onClick = { viewModel.navigateTo(Screen.Profile) },
-                                        icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
-                                        label = { Text("Profile", fontSize = 12.sp) },
+                                        selected = currentScreen == Screen.Insights,
+                                        onClick = { viewModel.navigateTo(Screen.Insights) },
+                                        icon = { Icon(Icons.Default.Analytics, contentDescription = "My Insights") },
+                                        label = { Text("My Insights", fontSize = 11.sp, maxLines = 1) },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = ZestOrange,
                                             selectedTextColor = ZestOrange,
@@ -143,10 +153,23 @@ class MainActivity : ComponentActivity() {
                                         )
                                     )
                                 }
+
+                                NavigationBarItem(
+                                    selected = currentScreen == Screen.Profile,
+                                    onClick = { viewModel.navigateTo(Screen.Profile) },
+                                    icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
+                                    label = { Text("Profile", fontSize = 12.sp) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = ZestOrange,
+                                        selectedTextColor = ZestOrange,
+                                        indicatorColor = ZestOrange.copy(alpha = 0.15f)
+                                    )
+                                )
                             }
                         }
                     }
-                ) { innerPadding ->
+                }
+            ) { innerPadding ->
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -165,6 +188,7 @@ class MainActivity : ComponentActivity() {
                             is Screen.ArtistDetail -> ArtistProfileScreen(artistId = screen.artistId, viewModel = viewModel)
                             is Screen.Login -> SignInScreen(viewModel = viewModel)
                             is Screen.SignUp -> SignUpScreen(viewModel = viewModel)
+                            is Screen.UploadMusic -> UploadMusicScreen(viewModel = viewModel)
                             else -> HomeScreen(viewModel = viewModel)
                         }
 

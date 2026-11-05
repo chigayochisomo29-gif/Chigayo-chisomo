@@ -1,13 +1,16 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.NewsArticle
 import com.example.data.model.Song
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -38,6 +42,13 @@ fun HomeScreen(
     val newsArticles by viewModel.newsArticles.collectAsState()
     val isDark by viewModel.isDarkTheme.collectAsState()
     val likedSongIds by viewModel.likedSongIds.collectAsState()
+    val currentUser by viewModel.currentUser.collectAsState()
+    val isOwner = viewModel.isPlatformOwner(currentUser)
+    val currentSong by viewModel.currentSong.collectAsState()
+    val isPlaying by viewModel.isPlaying.collectAsState()
+
+    var showAddHomePostDialog by remember { mutableStateOf(false) }
+    var selectedArticleForReading by remember { mutableStateOf<NewsArticle?>(null) }
 
     LazyColumn(
         modifier = modifier
@@ -75,6 +86,24 @@ fun HomeScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val isArtistOrAdmin = currentUser?.isArtist == true || isOwner
+                    if (isArtistOrAdmin) {
+                        Button(
+                            onClick = { viewModel.navigateTo(Screen.UploadMusic) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag("home_upload_button")
+                        ) {
+                            Icon(Icons.Default.CloudUpload, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Upload", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+
                     // Theme Toggle
                     IconButton(onClick = { viewModel.toggleTheme() }) {
                         Icon(
@@ -102,6 +131,156 @@ fun HomeScreen(
                 viewModel = viewModel,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             )
+        }
+
+        // Live News & Brand Sponsorships Carousel (Home Feed)
+        if (newsArticles.isNotEmpty() || isOwner) {
+            item {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                color = Color(0xFFEF4444),
+                                shape = CircleShape,
+                                modifier = Modifier.size(8.dp)
+                            ) {}
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Live News & Sponsor Updates",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+
+                        if (isOwner) {
+                            TextButton(
+                                onClick = { showAddHomePostDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(Icons.Default.AddCircle, contentDescription = null, tint = ZestOrange, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("+ Add Post", fontSize = 12.sp, color = ZestOrange, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(newsArticles, key = { it.id }) { article ->
+                            val isLive = article.isLiveNews
+                            val isSponsor = article.isSponsored
+
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = when {
+                                        isLive -> Color(0xFFEF4444).copy(alpha = 0.15f)
+                                        isSponsor -> ZestAmber.copy(alpha = 0.15f)
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        isLive -> Color(0xFFEF4444)
+                                        isSponsor -> ZestAmber
+                                        else -> Color.Transparent
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .width(260.dp)
+                                    .clickable { selectedArticleForReading = article }
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            color = when {
+                                                isLive -> Color(0xFFEF4444)
+                                                isSponsor -> ZestAmber
+                                                else -> ZestBluePrimary
+                                            },
+                                            shape = RoundedCornerShape(4.dp)
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    isLive -> "🔴 LIVE NOW"
+                                                    isSponsor -> "⭐ SPONSOR"
+                                                    else -> article.category.uppercase()
+                                                },
+                                                color = Color.White,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+
+                                        Text(
+                                            text = article.date,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    Text(
+                                        text = article.title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 17.sp
+                                    )
+
+                                    Spacer(modifier = Modifier.height(4.dp))
+
+                                    Text(
+                                        text = article.summary,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 15.sp
+                                    )
+
+                                    if (article.sponsorActionLabel != null) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Button(
+                                            onClick = {
+                                                if (article.sponsorActionUrl != null) {
+                                                    viewModel.showToast("Opening: ${article.sponsorActionLabel}")
+                                                } else {
+                                                    selectedArticleForReading = article
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (isLive) Color(0xFFEF4444) else ZestOrange
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(28.dp)
+                                        ) {
+                                            Text(article.sponsorActionLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Featured Songs Hero Section
@@ -246,65 +425,7 @@ fun HomeScreen(
             }
         }
 
-        // Malawi Music News & Updates
-        if (newsArticles.isNotEmpty()) {
-            item {
-                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                    Text(
-                        text = "Music News & Culture",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
 
-                    newsArticles.forEach { article ->
-                        GlassBox(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Surface(
-                                        color = ZestBluePrimary.copy(alpha = 0.2f),
-                                        shape = RoundedCornerShape(4.dp)
-                                    ) {
-                                        Text(
-                                            text = article.category.uppercase(),
-                                            color = ZestCyan,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 9.sp,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = article.date,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = article.title,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = article.summary,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    lineHeight = 16.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         // Top Malawi Hits List
         item {
@@ -341,14 +462,26 @@ fun HomeScreen(
                             size = 44.dp
                         )
                         Spacer(modifier = Modifier.width(12.dp))
+                        val isCurrentPlaying = currentSong?.id == song.id
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = song.title,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = song.title,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (isCurrentPlaying) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    AnimatedAudioWaveIndicator(
+                                        isPlaying = isPlaying,
+                                        color = ZestCyan,
+                                        maxHeight = 13.dp
+                                    )
+                                }
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = song.artistName,
@@ -392,5 +525,168 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    // Full Article / Broadcast Reader Dialog
+    if (selectedArticleForReading != null) {
+        val article = selectedArticleForReading!!
+        AlertDialog(
+            onDismissRequest = { selectedArticleForReading = null },
+            title = {
+                Column {
+                    Surface(
+                        color = if (article.isLiveNews) Color(0xFFEF4444) else if (article.isSponsored) ZestAmber else ZestBluePrimary,
+                        shape = RoundedCornerShape(4.dp)
+                    ) {
+                        Text(
+                            text = if (article.isLiveNews) "🔴 LIVE BROADCAST" else if (article.isSponsored) "⭐ OFFICIAL SPONSORSHIP" else article.category.uppercase(),
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(article.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Published by: ${article.author} • ${article.date}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = article.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                        lineHeight = 22.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (article.isSponsored && article.sponsorName != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "🛡️ Verified Safe Brand Partner: ${article.sponsorName}. Family-safe verified advertising compliant.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { selectedArticleForReading = null }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    // Admin Quick-Publish Live News & Sponsor News Dialog
+    if (showAddHomePostDialog) {
+        var postTitle by remember { mutableStateOf("") }
+        var postSummary by remember { mutableStateOf("") }
+        var postContent by remember { mutableStateOf("") }
+        var postType by remember { mutableStateOf("Live News") }
+        var sponsorName by remember { mutableStateOf("") }
+        var actionLabel by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddHomePostDialog = false },
+            title = { Text("Publish to Home Feed", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Select Post Type:", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Live News", "Sponsor News", "Music Update").forEach { type ->
+                            FilterChip(
+                                selected = postType == type,
+                                onClick = { postType = type },
+                                label = { Text(type, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = postTitle,
+                        onValueChange = { postTitle = it },
+                        label = { Text("Title / Headline") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    if (postType == "Sponsor News") {
+                        OutlinedTextField(
+                            value = sponsorName,
+                            onValueChange = { sponsorName = it },
+                            label = { Text("Sponsor Name (e.g. TNM, Airtel)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = actionLabel,
+                        onValueChange = { actionLabel = it },
+                        label = { Text("Action Button Label (e.g. Dial *200#, Vote)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    OutlinedTextField(
+                        value = postSummary,
+                        onValueChange = { postSummary = it },
+                        label = { Text("Short Summary") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    OutlinedTextField(
+                        value = postContent,
+                        onValueChange = { postContent = it },
+                        label = { Text("Full Announcement / Story Content") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(100.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (postTitle.isNotBlank()) {
+                            viewModel.publishHomeFeedItem(
+                                title = postTitle.trim(),
+                                summary = postSummary.trim(),
+                                content = postContent.trim(),
+                                category = postType,
+                                isLiveNews = postType == "Live News",
+                                isSponsored = postType == "Sponsor News",
+                                sponsorName = if (postType == "Sponsor News") sponsorName.trim().ifBlank { "Official Sponsor" } else null,
+                                sponsorActionLabel = actionLabel.trim().ifBlank { null }
+                            )
+                            showAddHomePostDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+                ) {
+                    Text("Publish to Home", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddHomePostDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }

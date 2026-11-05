@@ -20,6 +20,7 @@ class SessionManager(private val context: Context) {
         private const val KEY_FULL_NAME = "user_full_name"
         private const val KEY_USERNAME = "user_username"
         private const val KEY_AVATAR_URL = "user_avatar_url"
+        private const val KEY_COVER_URL = "user_cover_url"
         private const val KEY_ROLE = "user_role"
         private const val KEY_BIO = "user_bio"
         private const val KEY_AUTH_TOKEN = "user_auth_token"
@@ -35,6 +36,7 @@ class SessionManager(private val context: Context) {
             .putString(KEY_FULL_NAME, user.fullName)
             .putString(KEY_USERNAME, user.username)
             .putString(KEY_AVATAR_URL, user.avatarUrl)
+            .putString(KEY_COVER_URL, user.coverUrl)
             .putString(KEY_ROLE, user.role.name)
             .putString(KEY_BIO, user.bio)
             .putString(KEY_AUTH_TOKEN, user.authToken)
@@ -48,6 +50,7 @@ class SessionManager(private val context: Context) {
         val fullName = prefs.getString(KEY_FULL_NAME, "User") ?: "User"
         val username = prefs.getString(KEY_USERNAME, "") ?: ""
         val avatarUrl = prefs.getString(KEY_AVATAR_URL, null)
+        val coverUrl = prefs.getString(KEY_COVER_URL, null)
         val roleStr = prefs.getString(KEY_ROLE, UserRole.LISTENER.name) ?: UserRole.LISTENER.name
         val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.LISTENER)
         val bio = prefs.getString(KEY_BIO, "") ?: ""
@@ -60,6 +63,7 @@ class SessionManager(private val context: Context) {
             fullName = fullName,
             username = username,
             avatarUrl = avatarUrl,
+            coverUrl = coverUrl,
             role = role,
             bio = bio,
             authToken = authToken,
@@ -74,6 +78,7 @@ class SessionManager(private val context: Context) {
             .remove(KEY_FULL_NAME)
             .remove(KEY_USERNAME)
             .remove(KEY_AVATAR_URL)
+            .remove(KEY_COVER_URL)
             .remove(KEY_ROLE)
             .remove(KEY_BIO)
             .remove(KEY_AUTH_TOKEN)

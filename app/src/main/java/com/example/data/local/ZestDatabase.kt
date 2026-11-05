@@ -12,9 +12,11 @@ import androidx.room.RoomDatabase
         OfflineDownloadEntity::class,
         ArtistEntity::class,
         VerificationRequestEntity::class,
-        ArtistMessageEntity::class
+        ArtistMessageEntity::class,
+        MonetizationApplicationEntity::class,
+        ArtistMonetizationEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class ZestDatabase : RoomDatabase() {
@@ -24,6 +26,7 @@ abstract class ZestDatabase : RoomDatabase() {
     abstract fun artistDao(): ArtistDao
     abstract fun verificationDao(): VerificationDao
     abstract fun artistMessageDao(): ArtistMessageDao
+    abstract fun monetizationDao(): MonetizationDao
 
     companion object {
         @Volatile

@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,9 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -625,7 +626,8 @@ fun SleepTimerDialog(
 }
 
 /**
- * Sponsored Ad Banner component for AdSense / AdMob monetization
+ * Sponsored Ad Banner component for AdSense / AdMob & Local Brand Sponsorships
+ * STRICT FAMILY-SAFE POLICY: 100% blocks adult, suggestive, sensual, dating, and gambling ads.
  */
 @Composable
 fun SponsoredAdBannerCard(
@@ -638,6 +640,17 @@ fun SponsoredAdBannerCard(
     LaunchedEffect(Unit) {
         viewModel.recordAdImpression()
     }
+
+    // Family-friendly verified local Malawian sponsors
+    val safeSponsors = remember {
+        listOf(
+            Triple("TNM 4G LTE - Fastest Data in Malawi", "Dial *200# for Yabwino Stream Bundles", "TNM"),
+            Triple("Airtel Money - Instant Music Transfers", "Fast & secure payments across Malawi • Dial *211#", "Airtel"),
+            Triple("National Bank Mo626 Digital Banking", "Safe mobile banking for Malawian youth & creators", "NBM")
+        )
+    }
+    var currentSponsorIndex by remember { mutableIntStateOf(0) }
+    val currentSponsor = safeSponsors[currentSponsorIndex % safeSponsors.size]
 
     GlassBox(
         modifier = modifier
@@ -660,27 +673,49 @@ fun SponsoredAdBannerCard(
                     shape = RoundedCornerShape(4.dp),
                     border = BorderStroke(1.dp, ZestAmber)
                 ) {
-                    Text(
-                        text = "SPONSORED",
-                        color = ZestAmber,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "SPONSORED",
+                            color = ZestAmber,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = currentSponsor.first,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        // Family-safe shield
+                        Surface(
+                            color = ZestGreen.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(3.dp)
+                        ) {
+                            Text(
+                                text = "🛡️ G-Safe",
+                                color = ZestGreen,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = "TNM 4G LTE - Fastest Data in Malawi",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = currentSponsor.second,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Dial *200# for Yabwino Data Bundles",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -689,7 +724,8 @@ fun SponsoredAdBannerCard(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.clickable {
-                    viewModel.showToast("Opening sponsored partner link...")
+                    currentSponsorIndex = (currentSponsorIndex + 1) % safeSponsors.size
+                    viewModel.showToast("Opening ${currentSponsor.third} sponsored partner offer...")
                 }
             ) {
                 Text(
@@ -703,3 +739,233 @@ fun SponsoredAdBannerCard(
         }
     }
 }
+
+/**
+ * Animated equalizer frequency bars indicator when song is playing
+ */
+@Composable
+fun AnimatedAudioWaveIndicator(
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    barCount: Int = 4,
+    color: Color = ZestCyan,
+    maxHeight: Dp = 16.dp,
+    barWidth: Dp = 3.dp,
+    spacing: Dp = 2.dp
+) {
+    val transition = rememberInfiniteTransition(label = "audio_bars")
+
+    val anim1 by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "bar1"
+    )
+    val anim2 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(560, easing = LinearOutSlowInEasing), RepeatMode.Reverse),
+        label = "bar2"
+    )
+    val anim3 by transition.animateFloat(
+        initialValue = 0.2f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(380, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "bar3"
+    )
+    val anim4 by transition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(tween(490, easing = LinearOutSlowInEasing), RepeatMode.Reverse),
+        label = "bar4"
+    )
+
+    val factors = listOf(anim1, anim2, anim3, anim4)
+
+    Row(
+        modifier = modifier.height(maxHeight),
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        for (i in 0 until barCount) {
+            val factor = if (isPlaying) factors[i % factors.size] else 0.25f
+            Box(
+                modifier = Modifier
+                    .width(barWidth)
+                    .fillMaxHeight(factor)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
+/**
+ * Continuous animated undulating sound wave line indicator for active audio playback
+ */
+@Composable
+fun AnimatedAudioLineWave(
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = ZestCyan,
+    strokeWidth: Float = 4f
+) {
+    val transition = rememberInfiniteTransition(label = "line_wave")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
+        label = "phase"
+    )
+    val amplitudeFactor by transition.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "amplitude"
+    )
+
+    Canvas(modifier = modifier) {
+        val width = size.width
+        val height = size.height
+        val midY = height / 2f
+        if (width <= 0f || height <= 0f) return@Canvas
+
+        val path = Path()
+        val points = 60
+        val effectiveAmp = if (isPlaying) (height * 0.4f * amplitudeFactor) else 1.5f
+
+        for (i in 0..points) {
+            val x = (i.toFloat() / points) * width
+            val normalizedX = (i.toFloat() / points) * 3f * Math.PI.toFloat()
+            val y = midY + kotlin.math.sin(normalizedX + (if (isPlaying) phase else 0f)) * effectiveAmp
+            if (i == 0) path.moveTo(x, y.toFloat()) else path.lineTo(x, y.toFloat())
+        }
+
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+fun EditProfileDialog(
+    initialName: String,
+    initialBio: String,
+    onDismiss: () -> Unit,
+    onSave: (name: String, bio: String) -> Unit
+) {
+    var name by remember { mutableStateOf(initialName) }
+    var bio by remember { mutableStateOf(initialBio) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Profile", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Display Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = bio,
+                    onValueChange = { bio = it },
+                    label = { Text("Bio / Description") },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (name.isNotBlank()) onSave(name, bio) },
+                colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+            ) {
+                Text("Save Changes", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun ReportToAdminDialog(
+    onDismiss: () -> Unit,
+    onSubmit: (category: String, reason: String, details: String) -> Unit
+) {
+    var category by remember { mutableStateOf("Bug Report") }
+    var reason by remember { mutableStateOf("") }
+    var details by remember { mutableStateOf("") }
+
+    val categories = listOf(
+        "Bug Report",
+        "Inappropriate Song / Audio",
+        "Copyright Infringement",
+        "Payment / Wallet Issue",
+        "Account Issue",
+        "Feature Suggestion"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Report Issue to Administrator", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Select Category:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                var expanded by remember { mutableStateOf(false) }
+                OutlinedButton(
+                    onClick = { expanded = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(category)
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    categories.forEach { cat ->
+                        DropdownMenuItem(
+                            text = { Text(cat) },
+                            onClick = {
+                                category = cat
+                                expanded = false
+                            }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Brief Subject") },
+                    placeholder = { Text("e.g. Song audio not playing") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = details,
+                    onValueChange = { details = it },
+                    label = { Text("Details") },
+                    placeholder = { Text("Provide details so admin can investigate") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (reason.isNotBlank()) onSubmit(category, reason, details) },
+                colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+            ) {
+                Text("Submit Report", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+

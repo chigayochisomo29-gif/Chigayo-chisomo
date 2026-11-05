@@ -93,6 +93,9 @@ interface ArtistDao {
 
     @Query("SELECT * FROM cached_artists WHERE id = :artistId LIMIT 1")
     suspend fun getArtistById(artistId: String): ArtistEntity?
+
+    @Query("DELETE FROM cached_artists WHERE id = :artistId")
+    suspend fun deleteArtistById(artistId: String)
 }
 
 @Dao
@@ -133,4 +136,41 @@ interface ArtistMessageDao {
     @Query("SELECT COUNT(*) FROM artist_messages WHERE artistId = :artistId AND isRead = 0")
     fun getUnreadCount(artistId: String): Flow<Int>
 }
+
+@Dao
+interface MonetizationDao {
+    @Query("SELECT * FROM monetization_applications ORDER BY appliedAt DESC")
+    fun getAllApplications(): Flow<List<MonetizationApplicationEntity>>
+
+    @Query("SELECT * FROM monetization_applications WHERE artistId = :artistId ORDER BY appliedAt DESC")
+    fun getApplicationsForArtist(artistId: String): Flow<List<MonetizationApplicationEntity>>
+
+    @Query("SELECT * FROM monetization_applications WHERE id = :id LIMIT 1")
+    suspend fun getApplicationById(id: String): MonetizationApplicationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertApplication(app: MonetizationApplicationEntity)
+
+    @Query("UPDATE monetization_applications SET status = :status, reviewedAt = :reviewedAt, reviewedBy = :reviewedBy, adminNotes = :notes WHERE id = :id")
+    suspend fun updateApplicationStatus(id: String, status: String, reviewedAt: String, reviewedBy: String, notes: String?)
+
+    @Query("DELETE FROM monetization_applications WHERE id = :id")
+    suspend fun deleteApplication(id: String)
+
+    @Query("SELECT * FROM artist_monetization WHERE artistId = :artistId LIMIT 1")
+    fun getArtistMonetization(artistId: String): Flow<ArtistMonetizationEntity?>
+
+    @Query("SELECT * FROM artist_monetization WHERE artistId = :artistId LIMIT 1")
+    suspend fun getArtistMonetizationSync(artistId: String): ArtistMonetizationEntity?
+
+    @Query("SELECT * FROM artist_monetization")
+    fun getAllArtistMonetizations(): Flow<List<ArtistMonetizationEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArtistMonetization(record: ArtistMonetizationEntity)
+
+    @Query("DELETE FROM artist_monetization WHERE artistId = :artistId")
+    suspend fun deleteArtistMonetization(artistId: String)
+}
+
 
