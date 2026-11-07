@@ -58,14 +58,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            var showSplashScreen by remember { mutableStateOf(true) }
+
             ZestMediaTheme(darkTheme = isDarkTheme) {
-                // Sleep Timer Dialog
-                if (showSleepTimerModal) {
-                    SleepTimerDialog(
-                        viewModel = viewModel,
-                        onDismiss = { viewModel.showSleepTimerModal.value = false }
+                if (showSplashScreen) {
+                    AnimatedSplashScreen(
+                        onSplashFinished = { showSplashScreen = false }
                     )
-                }
+                } else {
+                    // Sleep Timer Dialog
+                    if (showSleepTimerModal) {
+                        SleepTimerDialog(
+                            viewModel = viewModel,
+                            onDismiss = { viewModel.showSleepTimerModal.value = false }
+                        )
+                    }
 
             val currentUser by viewModel.currentUser.collectAsState()
             val isOwner = viewModel.isPlatformOwner(currentUser)
@@ -184,10 +191,12 @@ class MainActivity : ComponentActivity() {
                             is Screen.Profile -> UserProfileScreen(viewModel = viewModel)
                             is Screen.Settings -> SettingsScreen(viewModel = viewModel)
                             is Screen.AdminDashboard -> AdminDashboardScreen(viewModel = viewModel)
+                            is Screen.CreatorEarnings -> CreatorEarningsScreen(viewModel = viewModel, initialArtistId = screen.artistId)
                             is Screen.Downloads -> DownloadsScreen(viewModel = viewModel)
                             is Screen.ArtistDetail -> ArtistProfileScreen(artistId = screen.artistId, viewModel = viewModel)
                             is Screen.Login -> SignInScreen(viewModel = viewModel)
                             is Screen.SignUp -> SignUpScreen(viewModel = viewModel)
+                            is Screen.VerifyOtp -> VerifyOtpScreen(email = screen.email, viewModel = viewModel)
                             is Screen.UploadMusic -> UploadMusicScreen(viewModel = viewModel)
                             else -> HomeScreen(viewModel = viewModel)
                         }
@@ -233,4 +242,5 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
 }

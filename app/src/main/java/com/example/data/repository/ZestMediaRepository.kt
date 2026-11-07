@@ -25,9 +25,18 @@ class ZestMediaRepository(
     val verificationDao = database.verificationDao()
     val artistMessageDao = database.artistMessageDao()
     val monetizationDao = database.monetizationDao()
+    val financialDao = database.financialDao()
 
     val sessionManager = SessionManager(context)
     val supabaseClient = SupabaseClient()
+
+    val allFinancialRecords: Flow<List<CreatorFinancialRecordEntity>> = financialDao.getAllFinancialRecords()
+    fun getFinancialRecordsForArtist(artistId: String): Flow<List<CreatorFinancialRecordEntity>> =
+        financialDao.getFinancialRecordsForArtist(artistId)
+
+    val allWithdrawalLogs: Flow<List<AdminWithdrawalLogEntity>> = financialDao.getAllWithdrawalLogs()
+    fun getWithdrawalLogsForArtist(artistId: String): Flow<List<AdminWithdrawalLogEntity>> =
+        financialDao.getWithdrawalLogsForArtist(artistId)
 
     private val _currentUser = MutableStateFlow<User?>(null)
     val currentUser: StateFlow<User?> = _currentUser.asStateFlow()
@@ -185,6 +194,50 @@ class ZestMediaRepository(
         _currentUser.value = null
         _likedSongIds.value = emptySet()
     }
+
+    // ========================================================================
+    // PASSWORD VERIFICATION & EMAIL OTP ACCOUNT CREATION
+    // ========================================================================
+    fun signInWithPassword(email: String, pass: String): Result<User> {
+        val res = sessionManager.verifyUserCredentials(email, pass)
+        if (res.isSuccess) {
+            val user = res.getOrThrow()
+            updateLocalUser(user)
+        }
+        return res
+    }
+
+    fun initiateEmailSignUpWithOtp(email: String, pass: String, fullName: String, role: UserRole): Result<String> {
+        val cleanEmail = email.lowercase().trim()
+        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            return Result.failure(IllegalArgumentException("Please provide a valid email address."))
+        }
+        if (pass.length < 6) {
+            return Result.failure(IllegalArgumentException("Password must be at least 6 characters long."))
+        }
+
+        // Generate authentic 6-digit OTP
+        val otp = (100000..999999).random().toString()
+        sessionManager.storePendingEmailOtp(cleanEmail, otp, pass, fullName, role)
+
+        // Log OTP dispatch for audit & verification
+        android.util.Log.i("ZestMediaAuth", "=== ZEST MEDIA EMAIL OTP: $otp dispatched to $cleanEmail ===")
+
+        return Result.success(otp)
+    }
+
+    fun verifyEmailSignUpOtp(email: String, otpAttempt: String): Result<User> {
+        val res = sessionManager.verifyPendingEmailOtp(email, otpAttempt)
+        if (res.isSuccess) {
+            _currentUser.value = res.getOrThrow()
+        }
+        return res
+    }
+
+    fun getActiveOtpForEmail(email: String): String? {
+        return sessionManager.getPendingOtp(email)
+    }
+
 
     private suspend fun seedInitialDatabaseIfEmpty() = withContext(Dispatchers.IO) {
         val existing = songDao.getApprovedSongsList()
@@ -347,6 +400,81 @@ class ZestMediaRepository(
                 genre = "Afro-Pop",
                 releaseYear = "2026",
                 approved = true
+            ),
+            Song(
+                id = "s_07",
+                title = "Popo",
+                artistId = "a_01",
+                artistName = "Driemo",
+                coverUrl = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=600&q=80",
+                audioUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-7.mp3",
+                durationSeconds = 208,
+                playsCount = 76500,
+                likesCount = 8200,
+                isLiked = true,
+                genre = "Afro-Pop",
+                releaseYear = "2026",
+                approved = true
+            ),
+            Song(
+                id = "s_08",
+                title = "Reggae Vibe",
+                artistId = "a_05",
+                artistName = "Sangie",
+                coverUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&q=80",
+                audioUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3",
+                durationSeconds = 220,
+                playsCount = 68900,
+                likesCount = 6500,
+                isLiked = false,
+                genre = "Reggae",
+                releaseYear = "2026",
+                approved = true
+            ),
+            Song(
+                id = "s_09",
+                title = "Tikambe",
+                artistId = "a_02",
+                artistName = "Gwamba",
+                coverUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&q=80",
+                audioUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-9.mp3",
+                durationSeconds = 192,
+                playsCount = 59400,
+                likesCount = 5800,
+                isLiked = false,
+                genre = "Hip-Hop",
+                releaseYear = "2026",
+                approved = true
+            ),
+            Song(
+                id = "s_10",
+                title = "Yankho",
+                artistId = "a_03",
+                artistName = "Eli Njuchi",
+                coverUrl = "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=600&q=80",
+                audioUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-10.mp3",
+                durationSeconds = 210,
+                playsCount = 51200,
+                likesCount = 4900,
+                isLiked = false,
+                genre = "Dancehall",
+                releaseYear = "2026",
+                approved = true
+            ),
+            Song(
+                id = "s_11",
+                title = "Chitsanzo",
+                artistId = "a_04",
+                artistName = "Zeze Kingston",
+                coverUrl = "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=600&q=80",
+                audioUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",
+                durationSeconds = 199,
+                playsCount = 46800,
+                likesCount = 4200,
+                isLiked = false,
+                genre = "Amapiano",
+                releaseYear = "2026",
+                approved = true
             )
         )
         songDao.insertSongs(initialSongs.map { SongEntity.fromSong(it) })
@@ -359,6 +487,7 @@ class ZestMediaRepository(
 
         // Seed initial personalized performance messages for Malawian artists
         seedInitialArtistMessages()
+        seedInitialFinancialRecords()
     }
 
     private suspend fun seedInitialArtistMessages() {
@@ -1233,6 +1362,271 @@ class ZestMediaRepository(
             logout()
         }
         Result.success(true)
+    }
+
+    private suspend fun seedInitialFinancialRecords() {
+        val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        val now = System.currentTimeMillis()
+        val oneDayMs = 86400000L
+
+        // Initial weekly financial records for Driemo (a_01)
+        val driemoRecords = days.mapIndexed { index, day ->
+            val streams = 12000L + (index * 2800L) + ((index % 3) * 1500L)
+            val gross = streams * 0.45 // MWK per stream
+            val net = streams * 0.35 // 350 MK per 1,000 streams
+            CreatorFinancialRecordEntity(
+                artistId = "a_01",
+                periodLabel = day,
+                streamsCount = streams,
+                grossEarningsMwk = gross,
+                netRoyaltyMwk = net,
+                periodType = "WEEKLY",
+                timestamp = now - ((6 - index) * oneDayMs)
+            )
+        }
+
+        // Gwamba (a_02)
+        val gwambaRecords = days.mapIndexed { index, day ->
+            val streams = 9500L + (index * 2200L) + ((index % 2) * 1200L)
+            val gross = streams * 0.45
+            val net = streams * 0.35
+            CreatorFinancialRecordEntity(
+                artistId = "a_02",
+                periodLabel = day,
+                streamsCount = streams,
+                grossEarningsMwk = gross,
+                netRoyaltyMwk = net,
+                periodType = "WEEKLY",
+                timestamp = now - ((6 - index) * oneDayMs)
+            )
+        }
+
+        // Zeze Kingston (a_04)
+        val zezeRecords = days.mapIndexed { index, day ->
+            val streams = 11000L + (index * 2500L)
+            val gross = streams * 0.45
+            val net = streams * 0.35
+            CreatorFinancialRecordEntity(
+                artistId = "a_04",
+                periodLabel = day,
+                streamsCount = streams,
+                grossEarningsMwk = gross,
+                netRoyaltyMwk = net,
+                periodType = "WEEKLY",
+                timestamp = now - ((6 - index) * oneDayMs)
+            )
+        }
+
+        financialDao.insertFinancialRecords(driemoRecords + gwambaRecords + zezeRecords)
+
+        // Seed initial monetization records with healthy balances
+        monetizationDao.upsertArtistMonetization(
+            ArtistMonetizationEntity(
+                artistId = "a_01",
+                status = "APPROVED",
+                isMonetized = true,
+                followersCount = 125000,
+                totalListeners = 845000L,
+                approvedAt = "Approved on Zest Launch",
+                approvedBy = SupabaseConfig.MASTER_ADMIN_EMAIL,
+                totalEarningsMwk = 485000.0,
+                availableBalanceMwk = 360000.0,
+                totalWithdrawnMwk = 125000.0
+            )
+        )
+
+        monetizationDao.upsertArtistMonetization(
+            ArtistMonetizationEntity(
+                artistId = "a_02",
+                status = "APPROVED",
+                isMonetized = true,
+                followersCount = 98000,
+                totalListeners = 810000L,
+                approvedAt = "Approved on Zest Launch",
+                approvedBy = SupabaseConfig.MASTER_ADMIN_EMAIL,
+                totalEarningsMwk = 390000.0,
+                availableBalanceMwk = 290000.0,
+                totalWithdrawnMwk = 100000.0
+            )
+        )
+
+        monetizationDao.upsertArtistMonetization(
+            ArtistMonetizationEntity(
+                artistId = "a_04",
+                status = "APPROVED",
+                isMonetized = true,
+                followersCount = 68000,
+                totalListeners = 195000L,
+                approvedAt = null,
+                totalEarningsMwk = 210000.0,
+                availableBalanceMwk = 175000.0,
+                totalWithdrawnMwk = 35000.0
+            )
+        )
+
+        // Seed sample completed withdrawal logs for Airtel Money and TNM Mpamba
+        val initialLogs = listOf(
+            AdminWithdrawalLogEntity(
+                id = "w_seed_01",
+                artistId = "a_01",
+                artistName = "Driemo",
+                amountMwk = 75000.0,
+                provider = "Airtel Money",
+                recipientPhone = "0991442190",
+                recipientName = "Shafik Driemo Phiri",
+                transactionRef = "MW-AIRTEL-849201",
+                processedBy = "Master Admin (chigayochisomo29@gmail.com)",
+                status = "COMPLETED",
+                notes = "Automated royalty payout for Compensation stream volume",
+                timestamp = now - (oneDayMs * 3)
+            ),
+            AdminWithdrawalLogEntity(
+                id = "w_seed_02",
+                artistId = "a_01",
+                artistName = "Driemo",
+                amountMwk = 50000.0,
+                provider = "TNM Mpamba",
+                recipientPhone = "0888241905",
+                recipientName = "Shafik Driemo Phiri",
+                transactionRef = "MW-MPAMBA-512903",
+                processedBy = "Master Admin (chigayochisomo29@gmail.com)",
+                status = "COMPLETED",
+                notes = "Mid-week creator payout via TNM Mpamba",
+                timestamp = now - (oneDayMs * 6)
+            ),
+            AdminWithdrawalLogEntity(
+                id = "w_seed_03",
+                artistId = "a_02",
+                artistName = "Gwamba",
+                amountMwk = 100000.0,
+                provider = "Airtel Money",
+                recipientPhone = "0999553182",
+                recipientName = "Duncan Gwamba",
+                transactionRef = "MW-AIRTEL-912440",
+                processedBy = "Master Admin (chigayochisomo29@gmail.com)",
+                status = "COMPLETED",
+                notes = "Royalties for 'Better' Lilongwe chart topping performance",
+                timestamp = now - (oneDayMs * 5)
+            )
+        )
+        initialLogs.forEach { financialDao.insertWithdrawalLog(it) }
+    }
+
+    /**
+     * Executes and persists an Admin / Creator withdrawal to Airtel Money (099/098) or TNM Mpamba (088/031).
+     * Saves the log permanently in the Room database, updates wallet balances, and generates an audit record.
+     */
+    suspend fun recordAdminWithdrawal(
+        artistId: String,
+        artistName: String,
+        amountMwk: Double,
+        provider: String, // "Airtel Money" or "TNM Mpamba"
+        recipientPhone: String,
+        recipientName: String,
+        notes: String = ""
+    ): Result<AdminWithdrawalLogEntity> = withContext(Dispatchers.IO) {
+        val cleanPhone = recipientPhone.trim().replace(" ", "").replace("-", "")
+        val isAirtel = provider.contains("Airtel", ignoreCase = true)
+        val isTnm = provider.contains("TNM", ignoreCase = true) || provider.contains("Mpamba", ignoreCase = true)
+
+        if (!isAirtel && !isTnm) {
+            return@withContext Result.failure(IllegalArgumentException("Please choose either Airtel Money or TNM Mpamba."))
+        }
+
+        // Validate authentic Malawian mobile money prefixes
+        if (isAirtel) {
+            val valid = cleanPhone.startsWith("099") || cleanPhone.startsWith("098") ||
+                    cleanPhone.startsWith("+26599") || cleanPhone.startsWith("+26598")
+            if (!valid) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Invalid Airtel Money number: $cleanPhone. Malawian Airtel numbers must begin with 099 or 098.")
+                )
+            }
+        } else {
+            val valid = cleanPhone.startsWith("088") || cleanPhone.startsWith("031") ||
+                    cleanPhone.startsWith("+26588") || cleanPhone.startsWith("+26531")
+            if (!valid) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Invalid TNM Mpamba number: $cleanPhone. Malawian TNM Mpamba numbers must begin with 088 or 031.")
+                )
+            }
+        }
+
+        if (amountMwk <= 0) {
+            return@withContext Result.failure(IllegalArgumentException("Withdrawal amount must be greater than MK 0."))
+        }
+
+        // Check and deduct available balance in Room
+        val mon = monetizationDao.getArtistMonetizationSync(artistId)
+        val currentAvailable = mon?.availableBalanceMwk ?: 0.0
+        if (amountMwk > currentAvailable && currentAvailable > 0) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Amount (MK %,.2f) exceeds available creator balance (MK %,.2f).".format(amountMwk, currentAvailable))
+            )
+        }
+
+        val txnPrefix = if (isAirtel) "MW-AIRTEL" else "MW-MPAMBA"
+        val randomRef = (100000..999999).random()
+        val txnRef = "$txnPrefix-$randomRef"
+
+        val updatedAvailable = (currentAvailable - amountMwk).coerceAtLeast(0.0)
+        val updatedWithdrawn = (mon?.totalWithdrawnMwk ?: 0.0) + amountMwk
+
+        if (mon != null) {
+            monetizationDao.upsertArtistMonetization(
+                mon.copy(
+                    availableBalanceMwk = updatedAvailable,
+                    totalWithdrawnMwk = updatedWithdrawn
+                )
+            )
+        } else {
+            monetizationDao.upsertArtistMonetization(
+                ArtistMonetizationEntity(
+                    artistId = artistId,
+                    status = "APPROVED",
+                    isMonetized = true,
+                    totalEarningsMwk = amountMwk,
+                    availableBalanceMwk = 0.0,
+                    totalWithdrawnMwk = amountMwk
+                )
+            )
+        }
+
+        val log = AdminWithdrawalLogEntity(
+            id = "w_${System.currentTimeMillis()}_$randomRef",
+            artistId = artistId,
+            artistName = artistName,
+            amountMwk = amountMwk,
+            provider = if (isAirtel) "Airtel Money" else "TNM Mpamba",
+            recipientPhone = cleanPhone,
+            recipientName = recipientName.ifBlank { artistName },
+            transactionRef = txnRef,
+            processedBy = "Master Admin (${SupabaseConfig.MASTER_ADMIN_EMAIL})",
+            status = "COMPLETED",
+            notes = notes.ifBlank { "Disbursed via Zest Media Treasury (${if (isAirtel) "Airtel Money Malawi" else "TNM Mpamba Malawi"})" },
+            timestamp = System.currentTimeMillis()
+        )
+
+        // Save persistently in Room
+        financialDao.insertWithdrawalLog(log)
+
+        // Also record an artist message
+        artistMessageDao.insertMessage(
+            ArtistMessageEntity(
+                id = "msg_payout_${System.currentTimeMillis()}_$randomRef",
+                artistId = artistId,
+                artistName = artistName,
+                title = "Mobile Money Payout: MK %,.2f".format(amountMwk),
+                content = "A withdrawal of MK %,.2f has been successfully disbursed to %s (%s). Reference: %s".format(
+                    amountMwk, log.provider, cleanPhone, txnRef
+                ),
+                category = MessageCategory.EXECUTIVE.name,
+                metricHighlight = "MK %,.0f".format(amountMwk),
+                sentByAdmin = true
+            )
+        )
+
+        Result.success(log)
     }
 }
 

@@ -622,7 +622,7 @@ private fun ArtistAccountPanel(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = NeonEmerald.copy(alpha = 0.15f)),
                 border = BorderStroke(1.dp, NeonEmerald.copy(alpha = 0.4f)),
-                modifier = Modifier.weight(1f).clickable { viewModel.navigateTo(Screen.Insights) }
+                modifier = Modifier.weight(1f).clickable { viewModel.navigateTo(Screen.CreatorEarnings(myArtist?.id ?: user?.id)) }
             ) {
                 Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(22.dp))
@@ -792,7 +792,7 @@ private fun ArtistAccountPanel(
                                     Text("Available Balance: MK %,.2f".format(monetization.availableBalanceMwk), fontSize = 11.sp)
                                 }
                                 Button(
-                                    onClick = { viewModel.navigateTo(Screen.Insights) },
+                                    onClick = { viewModel.navigateTo(Screen.CreatorEarnings(myArtist?.id ?: user?.id)) },
                                     colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)

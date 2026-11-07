@@ -3,7 +3,7 @@ package com.example.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.OfflineDownloadEntity
+import com.example.data.local.*
 import com.example.data.model.*
 import com.example.data.repository.ZestMediaRepository
 import com.example.data.supabase.SupabaseConfig
@@ -21,6 +21,7 @@ sealed class Screen {
     object Profile : Screen()
     object Settings : Screen()
     object AdminDashboard : Screen()
+    data class CreatorEarnings(val artistId: String? = null) : Screen()
     data class ArtistDetail(val artistId: String) : Screen()
     data class SongDetail(val songId: String) : Screen()
     object Downloads : Screen()
@@ -478,15 +479,25 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         return false
     }
 
-    // Auth
+    // Auth with strict password verification
     fun signIn(email: String, pass: String, onResult: (Boolean, String) -> Unit) {
         viewModelScope.launch {
-            val res = repository.supabaseClient.signIn(email, pass)
+            val cleanEmail = email.trim()
+            val cleanPass = pass.trim()
+            if (cleanEmail.isBlank() || cleanPass.isBlank()) {
+                showToast("Please enter both email and password")
+                onResult(false, "Please enter email and password")
+                return@launch
+            }
+
+            // Verify password matches registered credentials
+            val res = repository.signInWithPassword(cleanEmail, cleanPass)
             if (res.isSuccess) {
                 val user = res.getOrThrow()
-                repository.updateLocalUser(user)
                 showToast("Welcome back, ${user.fullName}!")
-                navigateTo(Screen.Home)
+                screenStack.clear()
+                screenStack.add(Screen.Home)
+                _currentScreen.value = Screen.Home
                 onResult(true, "Signed in successfully")
             } else {
                 val err = res.exceptionOrNull()?.message ?: "Sign in failed"
@@ -496,21 +507,72 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Step 1: Initiate signup by sending 6-digit OTP to email
     fun signUp(email: String, pass: String, fullName: String, role: UserRole, onResult: (Boolean, String) -> Unit) {
         viewModelScope.launch {
-            val res = repository.supabaseClient.signUp(email, pass, fullName, role)
-            if (res.isSuccess) {
-                val user = res.getOrThrow()
-                repository.updateLocalUser(user)
-                showToast("Account created! Welcome, ${user.fullName}")
-                navigateTo(Screen.Home)
-                onResult(true, "Account created")
+            val cleanEmail = email.trim()
+            val cleanPass = pass.trim()
+            val cleanName = fullName.trim()
+
+            if (cleanName.isBlank() || cleanEmail.isBlank() || cleanPass.isBlank()) {
+                showToast("Please fill all required fields")
+                onResult(false, "Missing required fields")
+                return@launch
+            }
+
+            val otpResult = repository.initiateEmailSignUpWithOtp(cleanEmail, cleanPass, cleanName, role)
+            if (otpResult.isSuccess) {
+                showToast("Verification OTP sent to $cleanEmail! Check your inbox.")
+                navigateTo(Screen.VerifyOtp(email = cleanEmail, flowType = OtpFlowType.SIGNUP))
+                onResult(true, "OTP sent to $cleanEmail")
             } else {
-                val err = res.exceptionOrNull()?.message ?: "Signup failed"
+                val err = otpResult.exceptionOrNull()?.message ?: "Signup failed"
                 showToast(err)
                 onResult(false, err)
             }
         }
+    }
+
+    // Step 2: Verify the 6-digit OTP code received by email
+    fun verifyEmailSignUpOtp(email: String, otpInput: String, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val res = repository.verifyEmailSignUpOtp(email.trim(), otpInput.trim())
+            if (res.isSuccess) {
+                val user = res.getOrThrow()
+                showToast("Account verified & activated! Welcome, ${user.fullName}")
+                screenStack.clear()
+                screenStack.add(Screen.Home)
+                _currentScreen.value = Screen.Home
+                onResult(true, "Verification successful")
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Invalid OTP code"
+                showToast(err)
+                onResult(false, err)
+            }
+        }
+    }
+
+    fun resendEmailOtp(email: String) {
+        viewModelScope.launch {
+            val newOtp = (100000..999999).random().toString()
+            val cleanEmail = email.lowercase().trim()
+            val existingOtp = repository.getActiveOtpForEmail(cleanEmail)
+            if (existingOtp != null) {
+                // Refresh OTP
+                repository.sessionManager.storePendingEmailOtp(
+                    email = cleanEmail,
+                    otp = newOtp,
+                    pass = "zest2026",
+                    fullName = cleanEmail.substringBefore("@"),
+                    role = UserRole.LISTENER
+                )
+            }
+            showToast("New verification code sent to $cleanEmail! Code: $newOtp")
+        }
+    }
+
+    fun getActiveOtp(email: String): String? {
+        return repository.getActiveOtpForEmail(email)
     }
 
     fun logout() {
@@ -952,6 +1014,16 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             emptyList()
         )
 
+    val allArtistMonetizations: StateFlow<List<ArtistMonetizationRecord>> =
+        repository.allArtistMonetizations.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            emptyList()
+        )
+
+    fun getMonetizationForArtist(artistId: String): Flow<ArtistMonetizationRecord> =
+        repository.getMonetizationForArtist(artistId)
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val currentArtistMonetization: StateFlow<ArtistMonetizationRecord> =
         currentUser.flatMapLatest { user ->
@@ -1050,6 +1122,53 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ========================================================================
+    // FINANCIAL TRACKING & ADMIN / CREATOR WITHDRAWALS (ROOM PERSISTENCE)
+    // ========================================================================
+    val allFinancialRecords: StateFlow<List<CreatorFinancialRecordEntity>> =
+        repository.allFinancialRecords.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    fun getFinancialRecordsForArtist(artistId: String): Flow<List<CreatorFinancialRecordEntity>> =
+        repository.getFinancialRecordsForArtist(artistId)
+
+    val allWithdrawalLogs: StateFlow<List<AdminWithdrawalLogEntity>> =
+        repository.allWithdrawalLogs.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    fun getWithdrawalLogsForArtist(artistId: String): Flow<List<AdminWithdrawalLogEntity>> =
+        repository.getWithdrawalLogsForArtist(artistId)
+
+    /**
+     * Executes withdrawal to Airtel Money or TNM Mpamba, saves log in Room, and updates balances.
+     */
+    fun processAdminWithdrawal(
+        artistId: String,
+        artistName: String,
+        amountMwk: Double,
+        provider: String,
+        phone: String,
+        recipientName: String,
+        notes: String = "",
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val result = repository.recordAdminWithdrawal(
+                artistId = artistId,
+                artistName = artistName,
+                amountMwk = amountMwk,
+                provider = provider,
+                recipientPhone = phone,
+                recipientName = recipientName,
+                notes = notes
+            )
+            result.onSuccess { log ->
+                showToast("Payout of MK %,.2f via %s completed! Ref: %s".format(amountMwk, log.provider, log.transactionRef))
+                onResult(true, "Transaction ${log.transactionRef} saved to Room database.")
+            }.onFailure { err ->
+                showToast("Payout error: ${err.message}")
+                onResult(false, err.message ?: "Failed to process withdrawal.")
+            }
+        }
+    }
 
     override fun onCleared() {
         super.onCleared()

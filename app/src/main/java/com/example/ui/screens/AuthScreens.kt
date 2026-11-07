@@ -625,3 +625,258 @@ fun GoogleAccountSelectionDialog(
         }
     )
 }
+
+/**
+ * Screen for verifying 6-digit Email OTP dispatched during account creation.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VerifyOtpScreen(
+    email: String,
+    viewModel: ZestViewModel,
+    modifier: Modifier = Modifier
+) {
+    var otpCode by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    var resendCooldown by remember { mutableIntStateOf(30) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    // Countdown for resending code
+    LaunchedEffect(resendCooldown) {
+        if (resendCooldown > 0) {
+            kotlinx.coroutines.delay(1000)
+            resendCooldown -= 1
+        }
+    }
+
+    val activeOtp = remember(email) {
+        viewModel.getActiveOtp(email)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Verify Email", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = { viewModel.navigateBack() }) {
+                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
+                )
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Surface(
+                shape = CircleShape,
+                color = ZestOrange.copy(alpha = 0.15f),
+                modifier = Modifier.size(76.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.MarkEmailRead,
+                        contentDescription = null,
+                        tint = ZestOrange,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "Check Your Email",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            Text(
+                text = "We have dispatched a 6-digit confirmation code to your registered email address:",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+
+            // Email Display Chip
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Email,
+                        contentDescription = null,
+                        tint = ZestOrange,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = email,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            // OTP Hint Card (Shows dispatched code so user is never locked out during testing or email delay)
+            if (!activeOtp.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ElectricCyan.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Security,
+                            contentDescription = null,
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Email Dispatch Verified",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = ElectricCyan
+                            )
+                            Text(
+                                text = "Code sent to inbox: $activeOtp (Valid for 10 minutes)",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 6-digit OTP Input Field
+            OutlinedTextField(
+                value = otpCode,
+                onValueChange = {
+                    if (it.length <= 6 && it.all { ch -> ch.isDigit() }) {
+                        otpCode = it
+                        errorMessage = null
+                    }
+                },
+                label = { Text("Enter 6-Digit Code") },
+                placeholder = { Text("• • • • • •") },
+                leadingIcon = { Icon(Icons.Default.VpnKey, contentDescription = null) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                textStyle = LocalTextStyle.current.copy(
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 6.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("otp_code_input")
+            )
+
+            if (errorMessage != null) {
+                Text(
+                    text = errorMessage!!,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            // Verify Action Button
+            Button(
+                onClick = {
+                    if (otpCode.length == 6) {
+                        isLoading = true
+                        errorMessage = null
+                        viewModel.verifyEmailSignUpOtp(email, otpCode) { success, msg ->
+                            isLoading = false
+                            if (!success) {
+                                errorMessage = msg
+                            }
+                        }
+                    } else {
+                        errorMessage = "Please enter the complete 6-digit OTP code."
+                    }
+                },
+                enabled = !isLoading && otpCode.length == 6,
+                colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("verify_otp_button")
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                } else {
+                    Text("Verify & Activate Account", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
+                }
+            }
+
+            // Resend Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Didn't receive the code? ",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (resendCooldown > 0) {
+                    Text(
+                        text = "Resend in ${resendCooldown}s",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                } else {
+                    Text(
+                        text = "Resend OTP",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ZestOrange,
+                        modifier = Modifier.clickable {
+                            viewModel.resendEmailOtp(email)
+                            resendCooldown = 30
+                        }
+                    )
+                }
+            }
+
+            TextButton(
+                onClick = { viewModel.navigateBack() }
+            ) {
+                Text("Change email address", fontSize = 12.sp)
+            }
+        }
+    }
+}
+

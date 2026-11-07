@@ -674,6 +674,18 @@ private fun PrivateArtistInsightsView(
                         }
                     }
                 }
+
+                // Interactive Earnings Charts & Room DB Payouts Shortcut
+                Button(
+                    onClick = { viewModel.navigateTo(Screen.CreatorEarnings(myArtist.id)) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.QueryStats, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("📊 View Interactive Earnings Charts & Room Payouts", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
             }
         }
 

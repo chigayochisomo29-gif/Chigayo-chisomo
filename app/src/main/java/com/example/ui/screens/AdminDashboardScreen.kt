@@ -30,6 +30,7 @@ import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.ZestAmber
 import com.example.ui.theme.ZestGold
 import com.example.ui.theme.ZestOrange
+import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
 import kotlinx.coroutines.launch
 
@@ -131,6 +132,66 @@ fun AdminDashboardScreen(
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
+                    }
+                }
+            }
+
+            // Creator Earnings & Room Financial Tracking Shortcut Card
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ZestOrange.copy(alpha = 0.2f),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.QueryStats,
+                                    contentDescription = null,
+                                    tint = ZestOrange,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Creator Earnings & Charts",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "Room DB tracking • Airtel & TNM Mpamba withdrawals",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = { viewModel.navigateTo(Screen.CreatorEarnings()) },
+                        colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("View Charts", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1858,6 +1919,17 @@ private fun MobileMoneyPayoutsTab(viewModel: ZestViewModel) {
                                 Text("Malawi Mobile Money Payout Engine", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text("Automated Airtel Money & TNM Mpamba B2C Settlement", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+
+                        Button(
+                            onClick = { viewModel.navigateTo(Screen.CreatorEarnings()) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.QueryStats, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Creator Earnings Charts", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 

@@ -173,4 +173,35 @@ interface MonetizationDao {
     suspend fun deleteArtistMonetization(artistId: String)
 }
 
+@Dao
+interface FinancialDao {
+    @Query("SELECT * FROM creator_financial_records WHERE artistId = :artistId ORDER BY timestamp ASC")
+    fun getFinancialRecordsForArtist(artistId: String): Flow<List<CreatorFinancialRecordEntity>>
+
+    @Query("SELECT * FROM creator_financial_records ORDER BY timestamp ASC")
+    fun getAllFinancialRecords(): Flow<List<CreatorFinancialRecordEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFinancialRecord(record: CreatorFinancialRecordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFinancialRecords(records: List<CreatorFinancialRecordEntity>)
+
+    @Query("SELECT * FROM admin_withdrawal_logs ORDER BY timestamp DESC")
+    fun getAllWithdrawalLogs(): Flow<List<AdminWithdrawalLogEntity>>
+
+    @Query("SELECT * FROM admin_withdrawal_logs WHERE artistId = :artistId ORDER BY timestamp DESC")
+    fun getWithdrawalLogsForArtist(artistId: String): Flow<List<AdminWithdrawalLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWithdrawalLog(log: AdminWithdrawalLogEntity)
+
+    @Query("SELECT SUM(amountMwk) FROM admin_withdrawal_logs WHERE artistId = :artistId AND status = 'COMPLETED'")
+    fun getTotalWithdrawnForArtist(artistId: String): Flow<Double?>
+
+    @Query("SELECT SUM(amountMwk) FROM admin_withdrawal_logs WHERE status = 'COMPLETED'")
+    fun getTotalPlatformWithdrawn(): Flow<Double?>
+}
+
+
 

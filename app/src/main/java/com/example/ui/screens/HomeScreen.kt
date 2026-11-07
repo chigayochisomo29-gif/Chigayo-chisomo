@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +50,13 @@ fun HomeScreen(
 
     var showAddHomePostDialog by remember { mutableStateOf(false) }
     var selectedArticleForReading by remember { mutableStateOf<NewsArticle?>(null) }
+
+    val top10Hits = remember(songs) {
+        songs.sortedByDescending { it.playsCount }.take(10)
+    }
+    val remainingSongs = remember(songs, top10Hits) {
+        songs.filterNot { s -> top10Hits.any { it.id == s.id } }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -427,18 +435,94 @@ fun HomeScreen(
 
 
 
-        // Top Malawi Hits List
+        // ====================================================================
+        // TOP 10 HITS MALAWI 🇲🇼 (Strictly Ranked by Stream Volume)
+        // ====================================================================
+
+
         item {
-            Text(
-                text = "Malawi Top Hits",
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            )
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "🔥 Top 10 Hits Malawi",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = ZestOrange,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = "OFFICIAL",
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Ranked dynamically by verified stream counts",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (top10Hits.isNotEmpty()) {
+                        Button(
+                            onClick = {
+                                viewModel.playSong(top10Hits.first())
+                                viewModel.showToast("Playing #1 Hit: ${top10Hits.first().title}")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Play Top 10", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
         }
 
-        items(songs) { song ->
+        itemsIndexed(top10Hits) { index, song ->
+            val rank = index + 1
             val isLiked = likedSongIds.contains(song.id) || song.isLiked
+            val isCurrentPlaying = currentSong?.id == song.id
+
+            // Distinctive styling for Top 3 Podiums
+            val rankBadgeColor = when (rank) {
+                1 -> Color(0xFFFFD700) // Gold
+                2 -> Color(0xFFC0C0C0) // Silver
+                3 -> Color(0xFFCD7F32) // Bronze
+                else -> ZestBluePrimary.copy(alpha = 0.7f)
+            }
+            val rankBadgeText = when (rank) {
+                1 -> "🥇 #1"
+                2 -> "🥈 #2"
+                3 -> "🥉 #3"
+                else -> "#$rank"
+            }
+
             GlassBox(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -456,13 +540,38 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
+                        // Rank Position Indicator
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = rankBadgeColor.copy(alpha = if (rank <= 3) 0.25f else 0.15f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (rank <= 3) rankBadgeColor else Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .width(46.dp)
+                                .height(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = rankBadgeText,
+                                    color = if (rank <= 3) rankBadgeColor else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = if (rank <= 3) 12.sp else 11.sp
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
                         CoverArtwork(
                             title = song.title,
                             coverUrl = song.coverUrl,
-                            size = 44.dp
+                            size = 46.dp
                         )
+
                         Spacer(modifier = Modifier.width(12.dp))
-                        val isCurrentPlaying = currentSong?.id == song.id
+
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -471,6 +580,7 @@ fun HomeScreen(
                                     fontSize = 14.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    color = if (isCurrentPlaying) ZestCyan else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (isCurrentPlaying) {
@@ -482,11 +592,13 @@ fun HomeScreen(
                                     )
                                 }
                             }
+
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = song.artistName,
                                     color = ZestCyan,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 VerifiedBadge(
                                     isVerified = true,
@@ -494,10 +606,18 @@ fun HomeScreen(
                                     viewModel = viewModel,
                                     size = 12.dp
                                 )
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = " • ${song.playsCount} plays",
+                                    text = "•",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 11.sp
+                                    fontSize = 10.sp
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "🔥 %,d streams".format(song.playsCount),
+                                    color = if (rank <= 3) ZestOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (rank <= 3) FontWeight.Bold else FontWeight.Normal
                                 )
                             }
                         }
@@ -520,6 +640,110 @@ fun HomeScreen(
                                 tint = if (song.isOfflineDownloaded) ZestGreen else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ====================================================================
+        // MORE MALAWIAN TRACKS & FRESH RELEASES
+        // ====================================================================
+        if (remainingSongs.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "More Malawian Music Releases (${remainingSongs.size})",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                )
+            }
+
+            items(remainingSongs) { song ->
+                val isLiked = likedSongIds.contains(song.id) || song.isLiked
+                val isCurrentPlaying = currentSong?.id == song.id
+                GlassBox(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .clickable { viewModel.playSong(song) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            CoverArtwork(
+                                title = song.title,
+                                coverUrl = song.coverUrl,
+                                size = 44.dp
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = song.title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isCurrentPlaying) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        AnimatedAudioWaveIndicator(
+                                            isPlaying = isPlaying,
+                                            color = ZestCyan,
+                                            maxHeight = 13.dp
+                                        )
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = song.artistName,
+                                        color = ZestCyan,
+                                        fontSize = 12.sp
+                                    )
+                                    VerifiedBadge(
+                                        isVerified = true,
+                                        artistName = song.artistName,
+                                        viewModel = viewModel,
+                                        size = 12.dp
+                                    )
+                                    Text(
+                                        text = " • %,d plays".format(song.playsCount),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { viewModel.toggleLike(song) }) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = "Like",
+                                    tint = if (isLiked) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            IconButton(onClick = { viewModel.downloadSong(song) }) {
+                                Icon(
+                                    imageVector = if (song.isOfflineDownloaded) Icons.Default.CloudDone else Icons.Default.CloudDownload,
+                                    contentDescription = "Download Offline",
+                                    tint = if (song.isOfflineDownloaded) ZestGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }

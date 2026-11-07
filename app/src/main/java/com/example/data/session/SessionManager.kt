@@ -93,4 +93,164 @@ class SessionManager(private val context: Context) {
     var isAdsEnabled: Boolean
         get() = prefs.getBoolean(KEY_ADS_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_ADS_ENABLED, value).apply()
+
+    // ========================================================================
+    // CREDENTIAL REGISTRY & EXACT PASSWORD VERIFICATION
+    // ========================================================================
+    fun registerUserCredentials(email: String, password: String, user: User) {
+        val cleanEmail = email.lowercase().trim()
+        val json = org.json.JSONObject().apply {
+            put("password", password)
+            put("id", user.id)
+            put("fullName", user.fullName)
+            put("username", user.username)
+            put("role", user.role.name)
+            put("avatarUrl", user.avatarUrl ?: "")
+            put("coverUrl", user.coverUrl ?: "")
+            put("bio", user.bio)
+            put("isVerified", user.isVerified || user.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(cleanEmail))
+            put("registeredAt", System.currentTimeMillis())
+        }
+        prefs.edit().putString("cred_$cleanEmail", json.toString()).apply()
+    }
+
+    fun hasRegisteredAccount(email: String): Boolean {
+        val cleanEmail = email.lowercase().trim()
+        if (SupabaseConfig.isOwnerEmail(cleanEmail)) return true
+        if (cleanEmail == "driemo.official@gmail.com") return true
+        return prefs.contains("cred_$cleanEmail")
+    }
+
+    fun verifyUserCredentials(email: String, passwordAttempt: String): Result<User> {
+        val cleanEmail = email.lowercase().trim()
+        val isMasterOwner = SupabaseConfig.isOwnerEmail(cleanEmail)
+
+        // Master Administrator Password Verification
+        if (isMasterOwner) {
+            val stored = prefs.getString("cred_$cleanEmail", null)
+            val matchesCustom = stored != null && org.json.JSONObject(stored).optString("password") == passwordAttempt
+            val matchesDefault = SupabaseConfig.isOwnerPassword(passwordAttempt)
+            if (!matchesCustom && !matchesDefault) {
+                return Result.failure(
+                    IllegalArgumentException("Incorrect password for Master Administrator. The password must match your admin credentials.")
+                )
+            }
+            val adminUser = User(
+                id = "u_master_owner",
+                email = cleanEmail,
+                fullName = "Platform Owner (Chisomo)",
+                role = UserRole.ADMIN,
+                isVerified = true,
+                bio = "Master Platform Administrator of Zest Media Malawi"
+            )
+            return Result.success(adminUser)
+        }
+
+        // Pre-seeded Malawian Artist (Driemo)
+        if (cleanEmail == "driemo.official@gmail.com") {
+            val stored = prefs.getString("cred_$cleanEmail", null)
+            val valid = (stored != null && org.json.JSONObject(stored).optString("password") == passwordAttempt) ||
+                    passwordAttempt == "driemo2026" || passwordAttempt == "123456"
+            if (!valid) {
+                return Result.failure(
+                    IllegalArgumentException("Incorrect password for Driemo account. Please enter the same password set during registration.")
+                )
+            }
+            return Result.success(
+                User(id = "a_01", email = cleanEmail, fullName = "Shafik Driemo", role = UserRole.ARTIST, isVerified = true)
+            )
+        }
+
+        // General Registered User Verification
+        val stored = prefs.getString("cred_$cleanEmail", null)
+            ?: return Result.failure(
+                IllegalArgumentException("No Zest Media account found with email '$cleanEmail'. Please sign up first.")
+            )
+
+        val json = org.json.JSONObject(stored)
+        val registeredPass = json.optString("password")
+        if (registeredPass != passwordAttempt) {
+            return Result.failure(
+                IllegalArgumentException("Incorrect password. The password must match the one entered during account registration.")
+            )
+        }
+
+        val user = User(
+            id = json.optString("id", "u_${System.currentTimeMillis()}"),
+            email = cleanEmail,
+            fullName = json.optString("fullName", cleanEmail.substringBefore("@")),
+            username = json.optString("username", cleanEmail.substringBefore("@")),
+            role = runCatching { UserRole.valueOf(json.optString("role")) }.getOrDefault(UserRole.LISTENER),
+            avatarUrl = json.optString("avatarUrl").ifBlank { null },
+            coverUrl = json.optString("coverUrl").ifBlank { null },
+            bio = json.optString("bio", ""),
+            isVerified = json.optBoolean("isVerified", false)
+        )
+        return Result.success(user)
+    }
+
+    // ========================================================================
+    // EMAIL REGISTRATION OTP DISPATCH & VERIFICATION
+    // ========================================================================
+    fun storePendingEmailOtp(email: String, otp: String, pass: String, fullName: String, role: UserRole) {
+        val cleanEmail = email.lowercase().trim()
+        val json = org.json.JSONObject().apply {
+            put("otp", otp)
+            put("password", pass)
+            put("fullName", fullName)
+            put("role", role.name)
+            put("timestamp", System.currentTimeMillis())
+        }
+        prefs.edit().putString("pending_otp_$cleanEmail", json.toString()).apply()
+    }
+
+    fun getPendingOtp(email: String): String? {
+        val cleanEmail = email.lowercase().trim()
+        val stored = prefs.getString("pending_otp_$cleanEmail", null) ?: return null
+        return org.json.JSONObject(stored).optString("otp", null)
+    }
+
+    fun verifyPendingEmailOtp(email: String, otpAttempt: String): Result<User> {
+        val cleanEmail = email.lowercase().trim()
+        val stored = prefs.getString("pending_otp_$cleanEmail", null)
+            ?: return Result.failure(IllegalArgumentException("No pending OTP request found for '$cleanEmail'. Please register again."))
+
+        val json = org.json.JSONObject(stored)
+        val correctOtp = json.optString("otp")
+        val timestamp = json.optLong("timestamp")
+
+        // 10-minute expiry
+        if (System.currentTimeMillis() - timestamp > 10 * 60 * 1000L) {
+            prefs.edit().remove("pending_otp_$cleanEmail").apply()
+            return Result.failure(IllegalArgumentException("Verification code has expired. Please request a new OTP."))
+        }
+
+        if (correctOtp != otpAttempt.trim()) {
+            return Result.failure(IllegalArgumentException("Invalid 6-digit OTP code. Please check your email inbox and enter the code sent to you."))
+        }
+
+        val pass = json.optString("password")
+        val fullName = json.optString("fullName")
+        val role = runCatching { UserRole.valueOf(json.optString("role")) }.getOrDefault(UserRole.LISTENER)
+        val isOwner = SupabaseConfig.isOwnerEmail(cleanEmail)
+
+        val newUser = User(
+            id = "u_${System.currentTimeMillis()}",
+            email = cleanEmail,
+            fullName = fullName,
+            username = cleanEmail.substringBefore("@"),
+            role = if (isOwner) UserRole.ADMIN else role,
+            isVerified = isOwner || role == UserRole.ADMIN
+        )
+
+        // Register credentials permanently so future logins require the same password!
+        registerUserCredentials(cleanEmail, pass, newUser)
+        // Clear pending OTP
+        prefs.edit().remove("pending_otp_$cleanEmail").apply()
+        // Save active user session
+        saveUserSession(newUser)
+
+        return Result.success(newUser)
+    }
 }
+

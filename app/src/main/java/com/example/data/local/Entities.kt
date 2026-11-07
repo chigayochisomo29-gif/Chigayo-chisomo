@@ -345,4 +345,39 @@ data class ArtistMonetizationEntity(
     }
 }
 
+/**
+ * Persists historical and periodic earnings data per creator in Room for charts and trends.
+ */
+@Entity(tableName = "creator_financial_records")
+data class CreatorFinancialRecordEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val artistId: String,
+    val periodLabel: String, // e.g., "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" or "Jan", "Feb"
+    val streamsCount: Long,
+    val grossEarningsMwk: Double,
+    val netRoyaltyMwk: Double,
+    val periodType: String = "WEEKLY", // "DAILY", "WEEKLY", "MONTHLY"
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+/**
+ * Persists admin and creator withdrawals to Airtel Money & TNM Mpamba in Room.
+ */
+@Entity(tableName = "admin_withdrawal_logs")
+data class AdminWithdrawalLogEntity(
+    @PrimaryKey val id: String, // UUID
+    val artistId: String,
+    val artistName: String,
+    val amountMwk: Double,
+    val provider: String, // "Airtel Money" or "TNM Mpamba"
+    val recipientPhone: String,
+    val recipientName: String,
+    val transactionRef: String,
+    val processedBy: String = "Master Admin (chigayochisomo29@gmail.com)",
+    val status: String = "COMPLETED", // "COMPLETED", "PENDING", "REJECTED"
+    val notes: String = "",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+
 
