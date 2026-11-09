@@ -208,9 +208,9 @@ enum class SleepTimerDuration(val minutes: Int, val label: String) {
 }
 
 data class AdMobConfig(
-    val appId: String = "ca-app-pub-3940256099942544~3347511713",
-    val bannerAdUnitId: String = "ca-app-pub-3940256099942544/6300978111",
-    val interstitialAdUnitId: String = "ca-app-pub-3940256099942544/1033173712",
+    val appId: String = "ca-app-pub-1000215601760664~6465692106",
+    val bannerAdUnitId: String = "ca-app-pub-1000215601760664/6465692106",
+    val interstitialAdUnitId: String = "ca-app-pub-1000215601760664/6465692106",
     val isAdsEnabled: Boolean = true,
     val impressionsToday: Int = 1420,
     val estimatedEarningsMwk: Int = 24500,

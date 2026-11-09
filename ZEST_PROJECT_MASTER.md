@@ -40,7 +40,9 @@
   2. `SPONSORED_CARD`: Native sponsored content card.
   3. `FEED_INLINE`: In-feed promotional card.
   4. `PLAYER_BANNER`: Clean 320x50 AdMob-style banner inside the now-playing screen.
-- **Revenue Accounting**:
+- **Revenue Accounting & AdMob Integration**:
+  - **AdMob Production Ad Unit ID**: `ca-app-pub-1000215601760664/6465692106`
+  - **AdMob Application ID**: `ca-app-pub-1000215601760664~6465692106`
   - Real CPM (MWK 850 - MWK 1,200 per 1,000 verified impressions).
   - Real CPC (MWK 120 - MWK 200 per verified click).
   - Immutable impression and click logging with deduplication to prevent fake clicks.
