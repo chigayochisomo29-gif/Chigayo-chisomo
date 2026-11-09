@@ -16,9 +16,14 @@ import androidx.room.RoomDatabase
         MonetizationApplicationEntity::class,
         ArtistMonetizationEntity::class,
         CreatorFinancialRecordEntity::class,
-        AdminWithdrawalLogEntity::class
+        AdminWithdrawalLogEntity::class,
+        ArtistFollowEntity::class,
+        AdCampaignEntity::class,
+        AdEventLogEntity::class,
+        PlatformWalletEntity::class,
+        WithdrawalTransactionEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class ZestDatabase : RoomDatabase() {
@@ -30,6 +35,10 @@ abstract class ZestDatabase : RoomDatabase() {
     abstract fun artistMessageDao(): ArtistMessageDao
     abstract fun monetizationDao(): MonetizationDao
     abstract fun financialDao(): FinancialDao
+    abstract fun artistFollowDao(): ArtistFollowDao
+    abstract fun advertisingDao(): AdvertisingDao
+    abstract fun platformWalletDao(): PlatformWalletDao
+    abstract fun withdrawalDao(): WithdrawalDao
 
     companion object {
         @Volatile

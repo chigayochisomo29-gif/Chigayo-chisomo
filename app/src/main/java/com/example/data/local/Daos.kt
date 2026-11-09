@@ -94,6 +94,9 @@ interface ArtistDao {
     @Query("SELECT * FROM cached_artists WHERE id = :artistId LIMIT 1")
     suspend fun getArtistById(artistId: String): ArtistEntity?
 
+    @Query("UPDATE cached_artists SET followersCount = CASE WHEN (followersCount + :delta) < 0 THEN 0 ELSE (followersCount + :delta) END WHERE id = :artistId")
+    suspend fun updateFollowersCount(artistId: String, delta: Int)
+
     @Query("DELETE FROM cached_artists WHERE id = :artistId")
     suspend fun deleteArtistById(artistId: String)
 }
@@ -203,5 +206,98 @@ interface FinancialDao {
     fun getTotalPlatformWithdrawn(): Flow<Double?>
 }
 
+@Dao
+interface ArtistFollowDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM artist_follows WHERE artistId = :artistId AND userId = :userId)")
+    suspend fun isFollowing(artistId: String, userId: String): Boolean
 
+    @Query("SELECT COUNT(*) FROM artist_follows WHERE artistId = :artistId")
+    fun getFollowersCount(artistId: String): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM artist_follows WHERE artistId = :artistId")
+    suspend fun getFollowersCountSync(artistId: String): Int
+
+    @Query("SELECT artistId FROM artist_follows WHERE userId = :userId")
+    fun getFollowedArtistIds(userId: String): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFollow(follow: ArtistFollowEntity)
+
+    @Query("DELETE FROM artist_follows WHERE artistId = :artistId AND userId = :userId")
+    suspend fun deleteFollow(artistId: String, userId: String)
+}
+
+@Dao
+interface AdvertisingDao {
+    @Query("SELECT * FROM ad_campaigns WHERE status = 'ACTIVE' ORDER BY createdAt DESC")
+    fun getActiveCampaigns(): Flow<List<AdCampaignEntity>>
+
+    @Query("SELECT * FROM ad_campaigns WHERE placement = :placement AND status = 'ACTIVE'")
+    fun getCampaignsByPlacement(placement: String): Flow<List<AdCampaignEntity>>
+
+    @Query("SELECT * FROM ad_campaigns ORDER BY createdAt DESC")
+    fun getAllCampaigns(): Flow<List<AdCampaignEntity>>
+
+    @Query("SELECT * FROM ad_campaigns WHERE id = :id LIMIT 1")
+    suspend fun getCampaignById(id: String): AdCampaignEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCampaign(campaign: AdCampaignEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCampaigns(campaigns: List<AdCampaignEntity>)
+
+    @Query("UPDATE ad_campaigns SET totalImpressions = totalImpressions + 1, totalSpentMwk = totalSpentMwk + (cpmMwk / 1000.0) WHERE id = :campaignId")
+    suspend fun incrementImpression(campaignId: String)
+
+    @Query("UPDATE ad_campaigns SET validClicks = validClicks + 1, totalSpentMwk = totalSpentMwk + cpcMwk WHERE id = :campaignId")
+    suspend fun incrementClick(campaignId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAdEvent(event: AdEventLogEntity)
+
+    @Query("SELECT * FROM ad_event_logs ORDER BY timestamp DESC LIMIT 100")
+    fun getRecentAdEvents(): Flow<List<AdEventLogEntity>>
+
+    @Query("SELECT SUM(revenueMwk) FROM ad_event_logs")
+    fun getTotalAdRevenue(): Flow<Double?>
+}
+
+@Dao
+interface PlatformWalletDao {
+    @Query("SELECT * FROM platform_wallet WHERE id = 'platform_main' LIMIT 1")
+    fun getPlatformWallet(): Flow<PlatformWalletEntity?>
+
+    @Query("SELECT * FROM platform_wallet WHERE id = 'platform_main' LIMIT 1")
+    suspend fun getPlatformWalletSync(): PlatformWalletEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlatformWallet(wallet: PlatformWalletEntity)
+
+    @Query("UPDATE platform_wallet SET totalRevenueMwk = totalRevenueMwk + :amount, availableBalanceMwk = availableBalanceMwk + :amount, totalImpressions = totalImpressions + :impressions, totalClicks = totalClicks + :clicks, lastUpdated = :timestamp WHERE id = 'platform_main'")
+    suspend fun recordRevenue(amount: Double, impressions: Long, clicks: Long, timestamp: Long = System.currentTimeMillis())
+
+    @Query("UPDATE platform_wallet SET availableBalanceMwk = availableBalanceMwk - :amount, totalWithdrawnMwk = totalWithdrawnMwk + :amount, lastUpdated = :timestamp WHERE id = 'platform_main'")
+    suspend fun recordPlatformWithdrawal(amount: Double, timestamp: Long = System.currentTimeMillis())
+}
+
+@Dao
+interface WithdrawalDao {
+    @Query("SELECT * FROM withdrawal_transactions ORDER BY createdAt DESC")
+    fun getAllTransactions(): Flow<List<WithdrawalTransactionEntity>>
+
+    @Query("SELECT * FROM withdrawal_transactions WHERE ownerId = :ownerId AND walletType = :walletType ORDER BY createdAt DESC")
+    fun getTransactionsForOwner(ownerId: String, walletType: String): Flow<List<WithdrawalTransactionEntity>>
+
+    @Query("SELECT * FROM withdrawal_transactions WHERE id = :id LIMIT 1")
+    suspend fun getTransactionById(id: String): WithdrawalTransactionEntity?
+
+    @Query("SELECT * FROM withdrawal_transactions WHERE idempotencyKey = :key LIMIT 1")
+    suspend fun getTransactionByIdempotencyKey(key: String): WithdrawalTransactionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTransaction(tx: WithdrawalTransactionEntity)
+
+    @Query("UPDATE withdrawal_transactions SET status = :status, completedAt = :completedAt, notes = :notes WHERE id = :id")
+    suspend fun updateTransactionStatus(id: String, status: String, completedAt: Long?, notes: String)
+}

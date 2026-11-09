@@ -198,6 +198,8 @@ class MainActivity : ComponentActivity() {
                             is Screen.SignUp -> SignUpScreen(viewModel = viewModel)
                             is Screen.VerifyOtp -> VerifyOtpScreen(email = screen.email, viewModel = viewModel)
                             is Screen.UploadMusic -> UploadMusicScreen(viewModel = viewModel)
+                            is Screen.PlatformRevenue -> PlatformRevenueScreen(viewModel = viewModel)
+                            is Screen.Wallet -> CreatorEarningsScreen(viewModel = viewModel)
                             else -> HomeScreen(viewModel = viewModel)
                         }
 

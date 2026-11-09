@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -25,12 +27,19 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.example.data.model.UserRole
 import com.example.ui.components.ZestBrandLogo
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ZestOrange
 import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,21 +47,12 @@ fun SignInScreen(
     viewModel: ZestViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
-    var showGoogleDialog by remember { mutableStateOf(false) }
-
-    if (showGoogleDialog) {
-        GoogleAccountSelectionDialog(
-            onDismiss = { showGoogleDialog = false },
-            onAccountSelected = { gEmail, gName ->
-                showGoogleDialog = false
-                viewModel.signInWithGoogle(gEmail, gName)
-            }
-        )
-    }
 
     Scaffold(
         topBar = {
@@ -96,9 +96,13 @@ fun SignInScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Google Sign-In Button
+            // Real Google Sign-In Button with Android Credential Manager
             GoogleSignInButton(
-                onClick = { showGoogleDialog = true },
+                onClick = {
+                    coroutineScope.launch {
+                        triggerGoogleSignIn(context, viewModel, UserRole.LISTENER)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -201,23 +205,14 @@ fun SignUpScreen(
     viewModel: ZestViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var selectedRole by remember { mutableStateOf(UserRole.LISTENER) }
     var isLoading by remember { mutableStateOf(false) }
-    var showGoogleDialog by remember { mutableStateOf(false) }
-
-    if (showGoogleDialog) {
-        GoogleAccountSelectionDialog(
-            onDismiss = { showGoogleDialog = false },
-            onAccountSelected = { gEmail, gName ->
-                showGoogleDialog = false
-                viewModel.signInWithGoogle(gEmail, gName, role = selectedRole)
-            }
-        )
-    }
 
     Scaffold(
         topBar = {
@@ -259,9 +254,13 @@ fun SignUpScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Google Sign-In Button
+            // Real Google Sign-In Button with Android Credential Manager
             GoogleSignInButton(
-                onClick = { showGoogleDialog = true },
+                onClick = {
+                    coroutineScope.launch {
+                        triggerGoogleSignIn(context, viewModel, selectedRole)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -438,192 +437,47 @@ fun GoogleSignInButton(
 }
 
 /**
- * Interactive Google Account Selector Modal
+ * Genuine Android Credential Manager Google Sign-In implementation.
+ * Queries Google Play Services on the device for authentic Google user credentials.
  */
-@Composable
-fun GoogleAccountSelectionDialog(
-    onDismiss: () -> Unit,
-    onAccountSelected: (email: String, name: String) -> Unit
+suspend fun triggerGoogleSignIn(
+    context: Context,
+    viewModel: ZestViewModel,
+    role: UserRole = UserRole.LISTENER
 ) {
-    var customEmail by remember { mutableStateOf("") }
-    var customName by remember { mutableStateOf("") }
-    var showCustomInput by remember { mutableStateOf(false) }
+    val credentialManager = CredentialManager.create(context)
+    val serverClientId = "213211128176-aistudio.apps.googleusercontent.com"
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White,
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("G", fontWeight = FontWeight.Bold, color = Color(0xFF4285F4))
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text("Choose a Google Account", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "to continue to Zest Media Malawi",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    val googleIdOption = GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(false)
+        .setServerClientId(serverClientId)
+        .setAutoSelectEnabled(false)
+        .build()
 
-                // Option 1: Owner Admin Account
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onAccountSelected("chigayochisomo29@gmail.com", "Chisomo Chigayo")
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(ZestOrange),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("C", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Chisomo Chigayo", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    color = ZestOrange.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        "Master Admin",
-                                        color = ZestOrange,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                "chigayochisomo29@gmail.com",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(googleIdOption)
+        .build()
 
-                // Option 2: Malawian Artist Google Account
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onAccountSelected("driemo.official@gmail.com", "Shafik Driemo")
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(ElectricCyan),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("D", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Shafik Driemo", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    color = ElectricCyan.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        "Verified Artist",
-                                        color = ElectricCyan,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                "driemo.official@gmail.com",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                if (!showCustomInput) {
-                    TextButton(
-                        onClick = { showCustomInput = true },
-                        modifier = Modifier.align(Alignment.Start)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Use another Google account", fontSize = 12.sp)
-                    }
-                } else {
-                    OutlinedTextField(
-                        value = customName,
-                        onValueChange = { customName = it },
-                        label = { Text("Your Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = customEmail,
-                        onValueChange = { customEmail = it },
-                        label = { Text("Google Email (@gmail.com)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = {
-                            if (customEmail.isNotBlank()) {
-                                onAccountSelected(
-                                    customEmail.trim(),
-                                    customName.ifBlank { customEmail.substringBefore("@") }
-                                )
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Sign In with This Account", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+    try {
+        val result = credentialManager.getCredential(
+            request = request,
+            context = context
+        )
+        val credential = result.credential
+        if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
+            val email = googleIdTokenCredential.id
+            val displayName = googleIdTokenCredential.displayName ?: email.substringBefore("@")
+            val photoUrl = googleIdTokenCredential.profilePictureUri?.toString()
+            viewModel.signInWithGoogle(email, displayName, photoUrl, role)
+        } else {
+            viewModel.showToast("Google credential not recognized.")
         }
-    )
+    } catch (e: GetCredentialCancellationException) {
+        // User cancelled the Google account picker dialog
+    } catch (e: Exception) {
+        viewModel.showToast("Google Sign-In unavailable on this device (${e.localizedMessage ?: "Play Services required"}). Please sign in with email and password.")
+    }
 }
 
 /**

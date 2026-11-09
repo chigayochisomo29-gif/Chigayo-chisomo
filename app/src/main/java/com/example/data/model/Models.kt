@@ -89,6 +89,12 @@ data class Song(
     val effectiveCoverUrl: String
         get() = coverUrl?.takeIf { it.isNotBlank() }
             ?: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&q=80"
+
+    val tags: List<String>
+        get() = listOf(genre, "Malawi", releaseYear)
+
+    val createdAt: Long
+        get() = id.hashCode().toLong()
 }
 
 data class Album(
@@ -439,6 +445,78 @@ data class MonetizationAuditAction(
     val timestamp: String = "Today"
 )
 
+enum class AdPlacement(val title: String) {
+    DISCOVER_BANNER("Discover Banner"),
+    SPONSORED_CARD("Sponsored Music Card"),
+    FEED_INLINE("Feed Inline"),
+    PLAYER_BANNER("Player Bottom Banner")
+}
 
+data class AdCampaign(
+    val id: String,
+    val title: String,
+    val advertiserName: String,
+    val description: String,
+    val ctaText: String = "Learn More",
+    val ctaUrl: String = "https://zestmedia.mw",
+    val bannerImageUrl: String = "",
+    val placement: AdPlacement = AdPlacement.DISCOVER_BANNER,
+    val status: String = "ACTIVE",
+    val cpmMwk: Double = 1200.0,
+    val cpcMwk: Double = 25.0,
+    val totalImpressions: Long = 0,
+    val validClicks: Long = 0,
+    val totalSpentMwk: Double = 0.0,
+    val isTestMode: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val isActive: Boolean
+        get() = status.equals("ACTIVE", ignoreCase = true)
 
+    val actionLabel: String
+        get() = ctaText
+}
 
+data class PlatformWallet(
+    val id: String = "platform_main",
+    val totalRevenueMwk: Double = 0.0,
+    val availableBalanceMwk: Double = 0.0,
+    val pendingBalanceMwk: Double = 0.0,
+    val totalWithdrawnMwk: Double = 0.0,
+    val totalImpressions: Long = 0,
+    val totalClicks: Long = 0,
+    val lastUpdated: Long = System.currentTimeMillis()
+)
+
+enum class PayoutDestination(val displayName: String, val prefixes: List<String>) {
+    AIRTEL_MONEY("Airtel Money Malawi", listOf("099", "098")),
+    TNM_MPAMBA("TNM Mpamba", listOf("088", "031"))
+}
+
+enum class PayoutStatus(val label: String) {
+    PENDING("Pending"),
+    PROCESSING("Processing"),
+    SUCCESSFUL("Successful"),
+    FAILED("Failed"),
+    REVERSED("Reversed")
+}
+
+data class WithdrawalTransaction(
+    val id: String,
+    val walletType: String, // "PLATFORM" or "ARTIST"
+    val ownerId: String,
+    val ownerName: String,
+    val provider: PayoutDestination,
+    val phoneNumber: String,
+    val amountMwk: Double,
+    val feeMwk: Double,
+    val netAmountMwk: Double,
+    val status: PayoutStatus = PayoutStatus.SUCCESSFUL,
+    val providerRef: String,
+    val idempotencyKey: String,
+    val notes: String = "",
+    val failureReason: String? = null,
+    val isSandboxMode: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val completedAt: Long? = null
+)

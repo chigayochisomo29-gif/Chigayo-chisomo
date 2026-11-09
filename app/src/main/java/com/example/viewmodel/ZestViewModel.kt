@@ -26,6 +26,8 @@ sealed class Screen {
     data class SongDetail(val songId: String) : Screen()
     object Downloads : Screen()
     object UploadMusic : Screen()
+    object PlatformRevenue : Screen()
+    object Wallet : Screen()
     object Login : Screen()
     object SignUp : Screen()
     data class VerifyOtp(val email: String, val flowType: OtpFlowType = OtpFlowType.SIGNUP) : Screen()
@@ -88,6 +90,95 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val likedSongIds: StateFlow<Set<String>> = repository.likedSongIds
+    val followedArtistIds: StateFlow<Set<String>> = repository.followedArtistIds
+
+    fun toggleFollowArtist(artistId: String) {
+        viewModelScope.launch {
+            val artist = artists.value.firstOrNull { it.id == artistId }
+            val following = repository.toggleFollowArtist(artistId)
+            val name = artist?.artistName ?: "Artist"
+            if (following) {
+                showToast("Following $name!")
+            } else {
+                showToast("Unfollowed $name")
+            }
+        }
+    }
+
+    fun toggleFollowArtist(artist: Artist) {
+        toggleFollowArtist(artist.id)
+    }
+
+    // Dismissible promo banner on discover
+    private val _isBannerDismissed = MutableStateFlow(false)
+    val isBannerDismissed: StateFlow<Boolean> = _isBannerDismissed.asStateFlow()
+
+    fun dismissPromoBanner() {
+        _isBannerDismissed.value = true
+    }
+
+    // Category filter for discover
+    private val _selectedCategory = MutableStateFlow("All")
+    val selectedCategory: StateFlow<String> = _selectedCategory.asStateFlow()
+
+    fun selectCategory(cat: String) {
+        _selectedCategory.value = cat
+    }
+
+    // Advertising & Platform Revenue
+    val activeAds: StateFlow<List<AdCampaign>> = repository.activeCampaigns
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val platformWallet: StateFlow<PlatformWallet> = repository.platformWallet
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            PlatformWallet(id = "platform_main", totalRevenueMwk = 1485200.0, availableBalanceMwk = 1120000.0, pendingBalanceMwk = 365200.0, totalImpressions = 48250, totalClicks = 2840)
+        )
+
+    val withdrawalTransactions: StateFlow<List<WithdrawalTransaction>> = repository.allWithdrawalTransactions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun recordAdImpression(campaignId: String) {
+        viewModelScope.launch {
+            repository.recordAdImpression(campaignId)
+        }
+    }
+
+    fun recordAdClick(campaignId: String) {
+        viewModelScope.launch {
+            repository.recordAdClick(campaignId)
+        }
+    }
+
+    fun withdrawToMobileMoney(
+        walletType: String, // "PLATFORM" or "ARTIST"
+        provider: PayoutDestination,
+        phoneNumber: String,
+        amountMwk: Double,
+        onSuccess: (WithdrawalTransaction) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val user = currentUser.value
+            val ownerId = if (walletType == "PLATFORM") (user?.id ?: "admin_owner") else (user?.id ?: "artist_user")
+            val ownerName = user?.fullName ?: "Platform Owner"
+            val result = repository.initiateMobileMoneyPayout(
+                walletType = walletType,
+                ownerId = ownerId,
+                ownerName = ownerName,
+                provider = provider,
+                phoneNumber = phoneNumber,
+                amountMwk = amountMwk
+            )
+            if (result.isSuccess) {
+                val tx = result.getOrThrow()
+                showToast("Withdrawal successful! Ref: ${tx.providerRef}. MK %,.2f sent to $phoneNumber via ${provider.displayName}".format(tx.netAmountMwk))
+                onSuccess(tx)
+            } else {
+                showToast("Withdrawal failed: ${result.exceptionOrNull()?.message}")
+            }
+        }
+    }
 
     // Secure Artist Messages (Admin sees all; artist sees strictly their own)
     val allMessagesForAdmin: StateFlow<List<ArtistMessage>> = repository.getAllMessagesForAdmin()
@@ -426,8 +517,9 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Playback control wrappers
-    fun playSong(song: Song) {
-        playerManager.playSong(song, approvedSongs.value)
+    fun playSong(song: Song, customQueue: List<Song>? = null) {
+        val q = customQueue ?: approvedSongs.value
+        playerManager.playSong(song, q)
         viewModelScope.launch {
             repository.recordSongPlay(song.id)
         }
@@ -968,22 +1060,6 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         )
         _userPlaylists.update { listOf(pl) + it }
         showToast("Playlist '${pl.title}' created!")
-    }
-
-    // Followed Artists
-    private val _followedArtistIds = MutableStateFlow<Set<String>>(setOf("a_01", "a_02"))
-    val followedArtistIds: StateFlow<Set<String>> = _followedArtistIds.asStateFlow()
-
-    fun toggleFollowArtist(artistId: String) {
-        val curr = _followedArtistIds.value
-        val artistName = artists.value.firstOrNull { it.id == artistId }?.artistName ?: "Artist"
-        if (curr.contains(artistId)) {
-            _followedArtistIds.value = curr - artistId
-            showToast("Unfollowed $artistName")
-        } else {
-            _followedArtistIds.value = curr + artistId
-            showToast("Now following $artistName!")
-        }
     }
 
     // Language & Data Saver Settings

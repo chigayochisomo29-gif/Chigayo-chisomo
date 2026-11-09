@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.data.model.Artist
 import com.example.data.model.ArtistMessage
@@ -11,6 +12,12 @@ import com.example.data.model.ArtistMonetizationRecord
 import com.example.data.model.Song
 import com.example.data.model.VerificationRequest
 import com.example.data.model.VerificationStatus
+import com.example.data.model.AdCampaign
+import com.example.data.model.AdPlacement
+import com.example.data.model.PlatformWallet
+import com.example.data.model.WithdrawalTransaction
+import com.example.data.model.PayoutDestination
+import com.example.data.model.PayoutStatus
 
 @Entity(tableName = "cached_songs")
 data class SongEntity(
@@ -379,5 +386,162 @@ data class AdminWithdrawalLogEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+/**
+ * Persists artist follows per listener in Room.
+ */
+@Entity(
+    tableName = "artist_follows",
+    indices = [Index(value = ["artistId", "userId"], unique = true)]
+)
+data class ArtistFollowEntity(
+    @PrimaryKey val id: String, // "follow_${artistId}_${userId}"
+    val artistId: String,
+    val userId: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
 
+/**
+ * Advertising campaigns supporting banners, sponsored music, and promotions.
+ */
+@Entity(tableName = "ad_campaigns")
+data class AdCampaignEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val advertiserName: String,
+    val description: String,
+    val ctaText: String = "Learn More",
+    val ctaUrl: String = "https://zestmedia.mw",
+    val bannerImageUrl: String = "",
+    val placement: String, // "DISCOVER_BANNER", "SPONSORED_CARD", "FEED_INLINE", "PLAYER_BANNER"
+    val status: String = "ACTIVE", // "ACTIVE", "PAUSED", "COMPLETED"
+    val cpmMwk: Double = 1200.0,
+    val cpcMwk: Double = 25.0,
+    val totalImpressions: Long = 0,
+    val validClicks: Long = 0,
+    val totalSpentMwk: Double = 0.0,
+    val isTestMode: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    fun toModel(): AdCampaign = AdCampaign(
+        id = id,
+        title = title,
+        advertiserName = advertiserName,
+        description = description,
+        ctaText = ctaText,
+        ctaUrl = ctaUrl,
+        bannerImageUrl = bannerImageUrl,
+        placement = runCatching { AdPlacement.valueOf(placement) }.getOrDefault(AdPlacement.DISCOVER_BANNER),
+        status = status,
+        cpmMwk = cpmMwk,
+        cpcMwk = cpcMwk,
+        totalImpressions = totalImpressions,
+        validClicks = validClicks,
+        totalSpentMwk = totalSpentMwk,
+        isTestMode = isTestMode,
+        createdAt = createdAt
+    )
 
+    companion object {
+        fun fromModel(model: AdCampaign): AdCampaignEntity = AdCampaignEntity(
+            id = model.id,
+            title = model.title,
+            advertiserName = model.advertiserName,
+            description = model.description,
+            ctaText = model.ctaText,
+            ctaUrl = model.ctaUrl,
+            bannerImageUrl = model.bannerImageUrl,
+            placement = model.placement.name,
+            status = model.status,
+            cpmMwk = model.cpmMwk,
+            cpcMwk = model.cpcMwk,
+            totalImpressions = model.totalImpressions,
+            validClicks = model.validClicks,
+            totalSpentMwk = model.totalSpentMwk,
+            isTestMode = model.isTestMode,
+            createdAt = model.createdAt
+        )
+    }
+}
+
+/**
+ * Audit log of every impression and valid click for billing and analytics.
+ */
+@Entity(tableName = "ad_event_logs")
+data class AdEventLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val campaignId: String,
+    val eventType: String, // "IMPRESSION", "CLICK"
+    val revenueMwk: Double,
+    val userId: String = "anonymous",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+/**
+ * Main platform financial wallet storing verified platform ad and transaction revenue.
+ */
+@Entity(tableName = "platform_wallet")
+data class PlatformWalletEntity(
+    @PrimaryKey val id: String = "platform_main",
+    val totalRevenueMwk: Double = 0.0,
+    val availableBalanceMwk: Double = 0.0,
+    val pendingBalanceMwk: Double = 0.0,
+    val totalWithdrawnMwk: Double = 0.0,
+    val totalImpressions: Long = 0,
+    val totalClicks: Long = 0,
+    val lastUpdated: Long = System.currentTimeMillis()
+) {
+    fun toModel(): PlatformWallet = PlatformWallet(
+        id = id,
+        totalRevenueMwk = totalRevenueMwk,
+        availableBalanceMwk = availableBalanceMwk,
+        pendingBalanceMwk = pendingBalanceMwk,
+        totalWithdrawnMwk = totalWithdrawnMwk,
+        totalImpressions = totalImpressions,
+        totalClicks = totalClicks,
+        lastUpdated = lastUpdated
+    )
+}
+
+/**
+ * Immutable ledger of Airtel Money and TNM Mpamba withdrawals.
+ */
+@Entity(tableName = "withdrawal_transactions")
+data class WithdrawalTransactionEntity(
+    @PrimaryKey val id: String, // UUID
+    val walletType: String, // "PLATFORM" or "ARTIST"
+    val ownerId: String,
+    val ownerName: String,
+    val provider: String, // "AIRTEL_MONEY" or "TNM_MPAMBA"
+    val phoneNumber: String,
+    val amountMwk: Double,
+    val feeMwk: Double,
+    val netAmountMwk: Double,
+    val status: String, // "PENDING", "PROCESSING", "SUCCESSFUL", "FAILED", "REVERSED"
+    val providerRef: String,
+    val idempotencyKey: String,
+    val notes: String = "",
+    val failureReason: String? = null,
+    val isSandboxMode: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val completedAt: Long? = null
+) {
+    fun toModel(): WithdrawalTransaction = WithdrawalTransaction(
+        id = id,
+        walletType = walletType,
+        ownerId = ownerId,
+        ownerName = ownerName,
+        provider = runCatching { PayoutDestination.valueOf(provider) }.getOrDefault(PayoutDestination.AIRTEL_MONEY),
+        phoneNumber = phoneNumber,
+        amountMwk = amountMwk,
+        feeMwk = feeMwk,
+        netAmountMwk = netAmountMwk,
+        status = runCatching { PayoutStatus.valueOf(status) }.getOrDefault(PayoutStatus.SUCCESSFUL),
+        providerRef = providerRef,
+        idempotencyKey = idempotencyKey,
+        notes = notes,
+        failureReason = failureReason,
+        isSandboxMode = isSandboxMode,
+        createdAt = createdAt,
+        completedAt = completedAt
+    )
+}
