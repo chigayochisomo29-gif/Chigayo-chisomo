@@ -33,8 +33,20 @@ fun LibraryScreen(
 ) {
     val likedSongs by viewModel.likedSongs.collectAsState()
     val offlineDownloads by viewModel.offlineDownloads.collectAsState()
+    val userPlaylists by viewModel.userPlaylists.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Liked Songs (${likedSongs.size})", "Offline (${offlineDownloads.size})", "Playlists")
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    val tabs = listOf("Liked Songs (${likedSongs.size})", "Offline (${offlineDownloads.size})", "Playlists (${userPlaylists.size})")
+
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreate = { title, desc ->
+                viewModel.createPlaylist(title, desc)
+                showCreatePlaylistDialog = false
+            }
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -296,58 +308,101 @@ fun LibraryScreen(
             }
 
             2 -> {
-                // Playlists
+                // Playlists from Room
                 item {
-                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                        GlassBox(
+                    GlassBox(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                            .clickable { showCreatePlaylistDialog = true }
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 6.dp)
-                                .clickable { viewModel.showToast("Opening Playlist Creator...") }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                color = ZestOrange.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.size(44.dp)
                             ) {
-                                Surface(
-                                    color = ZestBluePrimary.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Icon(Icons.Default.Add, null, tint = ZestCyan, modifier = Modifier.padding(10.dp))
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text("Create Playlist", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Text("Curate your favorite Malawian tracks", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Icon(Icons.Default.Add, null, tint = ZestOrange, modifier = Modifier.padding(10.dp))
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text("Create New Playlist", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("Tap to curate your own Malawian tracklist", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                    }
+                }
 
+                if (userPlaylists.isEmpty()) {
+                    item {
                         GlassBox(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 6.dp)
+                                .padding(20.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(Icons.Default.QueueMusic, null, tint = ZestCyan, modifier = Modifier.size(40.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text("No custom playlists yet", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("Create your first playlist to organize your favorite songs.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                } else {
+                    items(userPlaylists) { pl ->
+                        GlassBox(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 4.dp)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Surface(
-                                    color = ZestAmber.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.size(44.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Default.QueueMusic, null, tint = ZestAmber, modifier = Modifier.padding(10.dp))
+                                    Surface(
+                                        color = ZestCyan.copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Icon(Icons.Default.QueueMusic, null, tint = ZestCyan, modifier = Modifier.padding(10.dp))
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(pl.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Text(
+                                            text = if (pl.description.isNotBlank()) "${pl.songCount} tracks • ${pl.description}" else "${pl.songCount} tracks",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text("Lilongwe Sunset Chill", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Text("12 tracks • Curated playlist", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                                IconButton(onClick = { viewModel.deletePlaylist(pl.id) }) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Delete Playlist",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }

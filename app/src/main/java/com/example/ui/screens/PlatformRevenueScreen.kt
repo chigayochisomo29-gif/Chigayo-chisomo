@@ -321,71 +321,108 @@ fun PlatformRevenueScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = tx.provider.displayName,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Surface(
-                                        color = when (tx.status) {
-                                            PayoutStatus.SUCCESSFUL -> NeonEmerald.copy(alpha = 0.2f)
-                                            PayoutStatus.PROCESSING -> ZestOrange.copy(alpha = 0.2f)
-                                            PayoutStatus.FAILED -> Color(0xFFEF4444).copy(alpha = 0.2f)
-                                            else -> MaterialTheme.colorScheme.outlineVariant
-                                        },
-                                        shape = RoundedCornerShape(4.dp)
-                                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            text = tx.status.label.uppercase(),
-                                            color = when (tx.status) {
-                                                PayoutStatus.SUCCESSFUL -> NeonEmerald
-                                                PayoutStatus.PROCESSING -> ZestOrange
-                                                PayoutStatus.FAILED -> Color(0xFFEF4444)
-                                                else -> MaterialTheme.colorScheme.onSurface
-                                            },
-                                            fontSize = 9.sp,
+                                            text = tx.provider.displayName,
                                             fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            fontSize = 14.sp
                                         )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            color = when (tx.status) {
+                                                PayoutStatus.SUCCESSFUL -> NeonEmerald.copy(alpha = 0.2f)
+                                                PayoutStatus.PROCESSING -> ZestOrange.copy(alpha = 0.2f)
+                                                PayoutStatus.FAILED -> Color(0xFFEF4444).copy(alpha = 0.2f)
+                                                else -> MaterialTheme.colorScheme.outlineVariant
+                                            },
+                                            shape = RoundedCornerShape(4.dp)
+                                        ) {
+                                            Text(
+                                                text = tx.status.label.uppercase(),
+                                                color = when (tx.status) {
+                                                    PayoutStatus.SUCCESSFUL -> NeonEmerald
+                                                    PayoutStatus.PROCESSING -> ZestOrange
+                                                    PayoutStatus.FAILED -> Color(0xFFEF4444)
+                                                    else -> MaterialTheme.colorScheme.onSurface
+                                                },
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
                                     }
+
+                                    Text(
+                                        text = "To: ${tx.phoneNumber} • Ref: ${tx.providerRef}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    val dateStr = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(tx.createdAt))
+                                    Text(
+                                        text = "$dateStr • Fee: MK %,.2f".format(tx.feeMwk),
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
 
-                                Text(
-                                    text = "To: ${tx.phoneNumber} • Ref: ${tx.providerRef}",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                val dateStr = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(tx.createdAt))
-                                Text(
-                                    text = "$dateStr • Fee: MK %,.2f".format(tx.feeMwk),
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "-MK %,.2f".format(tx.amountMwk),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 15.sp,
+                                        color = if (tx.status == PayoutStatus.SUCCESSFUL) NeonEmerald else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Net: MK %,.2f".format(tx.netAmountMwk),
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
 
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "-MK %,.2f".format(tx.amountMwk),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.sp,
-                                    color = if (tx.status == PayoutStatus.SUCCESSFUL) NeonEmerald else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Net: MK %,.2f".format(tx.netAmountMwk),
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            if (isOwner && tx.status == PayoutStatus.PROCESSING) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.settlePayout(tx.id, isApproved = false, adminNote = "Rejected by Master Admin")
+                                        },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    ) {
+                                        Text("Reject", fontSize = 11.sp)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            viewModel.settlePayout(tx.id, isApproved = true, adminNote = "Disbursed via ${tx.provider.displayName} API Gateway")
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(14.dp), tint = Color.Black)
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Verify & Disburse", fontSize = 11.sp, color = Color.Black, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }

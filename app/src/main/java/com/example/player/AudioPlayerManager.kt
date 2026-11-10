@@ -7,6 +7,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.media.PlaybackParams
+import com.example.data.model.AudioModEffect
 import com.example.data.model.SleepTimerDuration
 import com.example.data.model.Song
 import kotlinx.coroutines.*
@@ -67,6 +69,13 @@ class AudioPlayerManager(
 
     private val _sleepTimerRemainingSeconds = MutableStateFlow<Int?>(null)
     val sleepTimerRemainingSeconds: StateFlow<Int?> = _sleepTimerRemainingSeconds.asStateFlow()
+
+    // Audiomod / Playback Speed & Pitch Effects (Slowed, Sped Up, Nightcore)
+    private val _audioModEffect = MutableStateFlow(AudioModEffect.NORMAL)
+    val audioModEffect: StateFlow<AudioModEffect> = _audioModEffect.asStateFlow()
+
+    private val _volume = MutableStateFlow(1.0f)
+    val volume: StateFlow<Float> = _volume.asStateFlow()
 
     private var sleepTimerJob: Job? = null
     private var progressJob: Job? = null
@@ -158,6 +167,9 @@ class AudioPlayerManager(
             )
             setOnPreparedListener { player ->
                 requestAudioFocus()
+                applyPlaybackParams()
+                val vol = _volume.value
+                player.setVolume(vol, vol)
                 player.start()
                 _isPlaying.value = true
                 _isBuffering.value = false
@@ -330,6 +342,33 @@ class AudioPlayerManager(
 
     fun toggleRepeat() {
         _isRepeat.value = !_isRepeat.value
+    }
+
+    fun setAudioModEffect(effect: AudioModEffect) {
+        _audioModEffect.value = effect
+        applyPlaybackParams()
+    }
+
+    fun setVolume(vol: Float) {
+        val clamped = vol.coerceIn(0f, 1f)
+        _volume.value = clamped
+        mediaPlayer?.let { mp ->
+            runCatching { mp.setVolume(clamped, clamped) }
+        }
+    }
+
+    private fun applyPlaybackParams() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            mediaPlayer?.let { mp ->
+                runCatching {
+                    val effect = _audioModEffect.value
+                    val params = PlaybackParams()
+                    params.speed = effect.speed
+                    params.pitch = effect.pitch
+                    mp.playbackParams = params
+                }
+            }
+        }
     }
 
     // ==========================================

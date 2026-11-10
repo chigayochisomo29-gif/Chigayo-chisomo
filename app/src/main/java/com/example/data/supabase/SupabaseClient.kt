@@ -153,4 +153,124 @@ class SupabaseClient {
             Result.failure(e)
         }
     }
+
+    suspend fun syncFollow(artistId: String, userId: String, isFollowing: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured) return@withContext Result.success(Unit)
+        try {
+            if (isFollowing) {
+                val url = "${SupabaseConfig.supabaseUrl}/rest/v1/artist_follows"
+                val json = JSONObject().apply {
+                    put("id", "follow_${artistId}_$userId")
+                    put("artist_id", artistId)
+                    put("user_id", userId)
+                }
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
+                    .addHeader("Authorization", "Bearer ${SupabaseConfig.supabaseAnonKey}")
+                    .addHeader("Prefer", "resolution=merge-duplicates")
+                    .addHeader("Content-Type", "application/json")
+                    .post(json.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(request).execute().close()
+            } else {
+                val url = "${SupabaseConfig.supabaseUrl}/rest/v1/artist_follows?artist_id=eq.$artistId&user_id=eq.$userId"
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
+                    .addHeader("Authorization", "Bearer ${SupabaseConfig.supabaseAnonKey}")
+                    .delete()
+                    .build()
+                client.newCall(request).execute().close()
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncSongLike(songId: String, userId: String, isLiked: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured) return@withContext Result.success(Unit)
+        try {
+            if (isLiked) {
+                val url = "${SupabaseConfig.supabaseUrl}/rest/v1/liked_songs"
+                val json = JSONObject().apply {
+                    put("song_id", songId)
+                    put("user_id", userId)
+                }
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
+                    .addHeader("Authorization", "Bearer ${SupabaseConfig.supabaseAnonKey}")
+                    .addHeader("Prefer", "resolution=merge-duplicates")
+                    .addHeader("Content-Type", "application/json")
+                    .post(json.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(request).execute().close()
+            } else {
+                val url = "${SupabaseConfig.supabaseUrl}/rest/v1/liked_songs?song_id=eq.$songId&user_id=eq.$userId"
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
+                    .addHeader("Authorization", "Bearer ${SupabaseConfig.supabaseAnonKey}")
+                    .delete()
+                    .build()
+                client.newCall(request).execute().close()
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncComment(id: String, songId: String, userId: String, userName: String, text: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured) return@withContext Result.success(Unit)
+        try {
+            val url = "${SupabaseConfig.supabaseUrl}/rest/v1/song_comments"
+            val json = JSONObject().apply {
+                put("id", id)
+                put("song_id", songId)
+                put("user_id", userId)
+                put("user_name", userName)
+                put("text", text)
+            }
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.supabaseAnonKey}")
+                .addHeader("Prefer", "resolution=merge-duplicates")
+                .addHeader("Content-Type", "application/json")
+                .post(json.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().close()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncPlaylist(id: String, userId: String, title: String, description: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured) return@withContext Result.success(Unit)
+        try {
+            val url = "${SupabaseConfig.supabaseUrl}/rest/v1/user_playlists"
+            val json = JSONObject().apply {
+                put("id", id)
+                put("user_id", userId)
+                put("title", title)
+                put("description", description)
+            }
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
+                .addHeader("Authorization", "Bearer ${SupabaseConfig.supabaseAnonKey}")
+                .addHeader("Prefer", "resolution=merge-duplicates")
+                .addHeader("Content-Type", "application/json")
+                .post(json.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().close()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }

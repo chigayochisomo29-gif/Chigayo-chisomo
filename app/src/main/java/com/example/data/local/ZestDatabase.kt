@@ -21,9 +21,13 @@ import androidx.room.RoomDatabase
         AdCampaignEntity::class,
         AdEventLogEntity::class,
         PlatformWalletEntity::class,
-        WithdrawalTransactionEntity::class
+        WithdrawalTransactionEntity::class,
+        SongCommentEntity::class,
+        PlaylistEntity::class,
+        PlaylistSongEntity::class,
+        UserListeningHistoryEntity::class
     ],
-    version = 5,
+    version = 7,
     exportSchema = false
 )
 abstract class ZestDatabase : RoomDatabase() {
@@ -39,6 +43,9 @@ abstract class ZestDatabase : RoomDatabase() {
     abstract fun advertisingDao(): AdvertisingDao
     abstract fun platformWalletDao(): PlatformWalletDao
     abstract fun withdrawalDao(): WithdrawalDao
+    abstract fun songCommentDao(): SongCommentDao
+    abstract fun playlistDao(): PlaylistDao
+    abstract fun listeningHistoryDao(): ListeningHistoryDao
 
     companion object {
         @Volatile

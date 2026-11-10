@@ -7,8 +7,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -31,8 +35,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AdPlacement
+import com.example.data.model.AudioModEffect
 import com.example.data.model.SleepTimerDuration
 import com.example.data.model.Song
+import com.example.data.model.SongComment
 import com.example.ui.theme.*
 import com.example.viewmodel.ZestViewModel
 
@@ -48,18 +54,23 @@ fun PersistentBottomSheetPlayer(
     val isShuffle by viewModel.isShuffle.collectAsState()
     val isRepeat by viewModel.isRepeat.collectAsState()
     val likedSongIds by viewModel.likedSongIds.collectAsState()
+    val followedArtistIds by viewModel.followedArtistIds.collectAsState()
     val activeAds by viewModel.activeAds.collectAsState()
+    val audioModEffect by viewModel.audioModEffect.collectAsState()
+    val playerVolume by viewModel.playerVolume.collectAsState()
 
     val sleepTimerPreset by viewModel.sleepTimerPreset.collectAsState()
     val sleepTimerSecs by viewModel.sleepTimerRemainingSeconds.collectAsState()
     var showSleepTimerModal by remember { mutableStateOf(false) }
     var showSongOptionsDialog by remember { mutableStateOf(false) }
+    var showCommentsDialog by remember { mutableStateOf(false) }
     var isExpanded by remember { mutableStateOf(false) }
     var audiomodActive by remember { mutableStateOf(true) }
 
     if (currentSong == null) return
     val song = currentSong!!
     val isLiked = likedSongIds.contains(song.id) || song.isLiked
+    val isArtistFollowed = song.artistId.isNotBlank() && followedArtistIds.contains(song.artistId)
 
     val playerAdCampaign = remember(activeAds) {
         activeAds.firstOrNull { it.placement == AdPlacement.PLAYER_BANNER && it.isActive }
@@ -113,6 +124,18 @@ fun PersistentBottomSheetPlayer(
 
                     TextButton(
                         onClick = {
+                            showCommentsDialog = true
+                            showSongOptionsDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Comment, null, tint = ZestOrange)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("View Track Comments", color = Color.White)
+                    }
+
+                    TextButton(
+                        onClick = {
                             showSleepTimerModal = true
                             showSongOptionsDialog = false
                         },
@@ -132,9 +155,102 @@ fun PersistentBottomSheetPlayer(
         )
     }
 
+    // Song Comments Dialog
+    if (showCommentsDialog) {
+        val comments by viewModel.getCommentsForSong(song.id).collectAsState(initial = emptyList())
+        var newCommentText by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showCommentsDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.ChatBubble, contentDescription = null, tint = ZestOrange, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Track Comments (${comments.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                ) {
+                    if (comments.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Be the first to comment on this track!", color = Color.Gray, fontSize = 13.sp)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(comments, key = { it.id }) { c ->
+                                Card(
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(c.userName, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ZestCyan)
+                                            Text("Just now", fontSize = 10.sp, color = Color.Gray)
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(c.text, fontSize = 12.sp, color = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = newCommentText,
+                            onValueChange = { newCommentText = it },
+                            placeholder = { Text("Add your comment...", fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        IconButton(
+                            onClick = {
+                                if (newCommentText.isNotBlank()) {
+                                    viewModel.addSongComment(song.id, newCommentText)
+                                    newCommentText = ""
+                                }
+                            }
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = ZestOrange)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCommentsDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
     if (isExpanded) {
         // ====================================================================
-        // EXPANDED NOW PLAYING PLAYER (AUDIOMACK-STYLE FROM USER SCREENSHOT)
+        // EXPANDED NOW PLAYING PLAYER (AUDIOMACK-STYLE FULL SCREEN)
         // ====================================================================
         Box(
             modifier = Modifier
@@ -155,7 +271,8 @@ fun PersistentBottomSheetPlayer(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -174,45 +291,81 @@ fun PersistentBottomSheetPlayer(
                         )
                     }
 
-                    IconButton(onClick = { showSongOptionsDialog = true }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = "Queue / Playlist",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showCommentsDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Default.ChatBubbleOutline,
+                                contentDescription = "Comments",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        IconButton(onClick = { showSongOptionsDialog = true }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                contentDescription = "Queue / Playlist",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(4.dp))
 
                 // Square Artwork with smooth rounded corners
                 CoverArtwork(
                     title = song.title,
                     coverUrl = song.coverUrl,
-                    size = 250.dp,
+                    size = 230.dp,
                     modifier = Modifier
-                        .size(250.dp)
+                        .size(230.dp)
                         .clip(RoundedCornerShape(16.dp))
                 )
 
-                // Artist and Song Title (Matching Audiomack Layout)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Artist and Song Title + Follow Artist Shortcut
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = song.artistName,
-                        color = Color.LightGray,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = song.artistName,
+                            color = Color.LightGray,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (song.artistId.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                color = if (isArtistFollowed) Color(0xFF334155) else ZestOrange,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.clickable { viewModel.toggleFollowArtist(song.artistId) }
+                            ) {
+                                Text(
+                                    text = if (isArtistFollowed) "Following" else "+ Follow",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = song.title,
                         color = Color.White,
-                        fontSize = 20.sp,
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -220,7 +373,9 @@ fun PersistentBottomSheetPlayer(
                     )
                 }
 
-                // Audiomack Action Pills Row: Boost | + Playlist | Downloaded | Share
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Audiomack Action Pills Row: Boost | Comments | + Playlist | Downloaded | Share
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -231,16 +386,32 @@ fun PersistentBottomSheetPlayer(
                         color = Color(0xFF1E293B),
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier.clickable {
-                            viewModel.showToast("Boosted ${song.title}! Helping Malawian fans discover this track.")
+                            viewModel.showToast("Boosted ${song.title}! Elevating Malawian listener reach.")
                         }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, tint = ZestAmber, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Boost", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = ZestAmber, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Boost", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Comments Pill
+                    Surface(
+                        color = Color(0xFF1E293B),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.clickable { showCommentsDialog = true }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, tint = ZestCyan, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Chat", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -248,43 +419,39 @@ fun PersistentBottomSheetPlayer(
                     Surface(
                         color = Color(0xFF1E293B),
                         shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.clickable {
-                            viewModel.toggleLike(song)
-                        }
+                        modifier = Modifier.clickable { viewModel.toggleLike(song) }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(Icons.Default.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("+ Playlist", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("+ Playlist", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    // Downloaded Pill (with orange checkmark when downloaded)
+                    // Downloaded Pill
                     Surface(
                         color = Color(0xFF1E293B),
                         shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.clickable {
-                            viewModel.downloadSong(song)
-                        }
+                        modifier = Modifier.clickable { viewModel.downloadSong(song) }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Icon(
                                 imageVector = if (song.isOfflineDownloaded) Icons.Default.Check else Icons.Default.Download,
                                 contentDescription = null,
                                 tint = if (song.isOfflineDownloaded) ZestOrange else Color.White,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = if (song.isOfflineDownloaded) "Downloaded" else "Download",
+                                text = if (song.isOfflineDownloaded) "Saved" else "Offline",
                                 color = Color.White,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -300,23 +467,24 @@ fun PersistentBottomSheetPlayer(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Share", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Share", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
-                // Audiomack Waveform Audio Scrub Bar with Timestamps
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Waveform Scrub Bar with Timestamps
                 val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Waveform visualizer Canvas (Seekable on tap)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp)
+                            .height(38.dp)
                             .pointerInput(durationMs) {
                                 detectTapGestures { offset ->
                                     if (durationMs > 0) {
@@ -327,18 +495,17 @@ fun PersistentBottomSheetPlayer(
                             }
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            val barCount = 46
+                            val barCount = 44
                             val totalSpacing = size.width
                             val barWidth = 4.dp.toPx()
                             val spacing = (totalSpacing - (barCount * barWidth)) / (barCount - 1).coerceAtLeast(1)
 
-                            // Synthetic acoustic frequencies waveform profile
                             val waveformHeights = floatArrayOf(
-                                0.2f, 0.3f, 0.4f, 0.5f, 0.45f, 0.6f, 0.55f, 0.7f, 0.65f, 0.8f,
+                                0.2f, 0.3f, 0.45f, 0.5f, 0.45f, 0.6f, 0.55f, 0.7f, 0.65f, 0.8f,
                                 0.75f, 0.7f, 0.85f, 0.8f, 0.9f, 0.75f, 0.85f, 0.95f, 0.8f, 0.7f,
                                 0.65f, 0.8f, 0.85f, 0.75f, 0.9f, 0.7f, 0.65f, 0.6f, 0.75f, 0.85f,
                                 0.9f, 0.8f, 0.7f, 0.65f, 0.6f, 0.55f, 0.5f, 0.45f, 0.4f, 0.35f,
-                                0.3f, 0.25f, 0.2f, 0.15f, 0.2f, 0.1f
+                                0.3f, 0.25f, 0.2f, 0.15f
                             )
 
                             for (i in 0 until barCount) {
@@ -362,7 +529,6 @@ fun PersistentBottomSheetPlayer(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    // Timestamps: Elapsed on Left | Remaining on Right
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -384,7 +550,9 @@ fun PersistentBottomSheetPlayer(
                     }
                 }
 
-                // Main Playback Controls: ... | |<< | Play/Pause (Large White Circle) | >>| | Shuffle
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Playback Controls Row: ... | |<< | Play/Pause (Circle) | >>| | Shuffle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -403,7 +571,7 @@ fun PersistentBottomSheetPlayer(
                         color = Color.White,
                         shape = CircleShape,
                         modifier = Modifier
-                            .size(62.dp)
+                            .size(58.dp)
                             .clickable { viewModel.togglePlayPause() }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -411,7 +579,7 @@ fun PersistentBottomSheetPlayer(
                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = Color.Black,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(32.dp)
                             )
                         }
                     }
@@ -430,42 +598,111 @@ fun PersistentBottomSheetPlayer(
                     }
                 }
 
-                // Audiomod / Equalizer Row: "Audiomod" on Left, "Stay on" Switch on Right
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Volume Control Slider
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Audiomod",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
+                    Icon(
+                        imageVector = if (playerVolume > 0f) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                        contentDescription = "Volume",
+                        tint = Color.LightGray,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable {
+                                viewModel.setPlayerVolume(if (playerVolume > 0f) 0f else 1f)
+                            }
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Slider(
+                        value = playerVolume,
+                        onValueChange = { viewModel.setPlayerVolume(it) },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = ZestCyan,
+                            inactiveTrackColor = Color(0xFF334155)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                // Audiomod / Playback Effects (Slowed, Sped Up, Nightcore)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "Stay on",
-                            color = Color.LightGray,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(end = 8.dp)
+                            text = "Audiomod (${audioModEffect.label})",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        Switch(
-                            checked = audiomodActive,
-                            onCheckedChange = { audiomodActive = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = ZestOrange,
-                                uncheckedThumbColor = Color.LightGray,
-                                uncheckedTrackColor = Color(0xFF334155)
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = if (audiomodActive) "Active" else "Off",
+                                color = Color.LightGray,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(end = 6.dp)
                             )
-                        )
+                            Switch(
+                                checked = audiomodActive,
+                                onCheckedChange = { active ->
+                                    audiomodActive = active
+                                    if (!active) {
+                                        viewModel.setAudioModEffect(AudioModEffect.NORMAL)
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = ZestOrange,
+                                    uncheckedThumbColor = Color.LightGray,
+                                    uncheckedTrackColor = Color(0xFF334155)
+                                )
+                            )
+                        }
+                    }
+
+                    if (audiomodActive) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            AudioModEffect.entries.forEach { effect ->
+                                val isSelected = audioModEffect == effect
+                                Surface(
+                                    color = if (isSelected) ZestOrange else Color(0xFF1E293B),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, if (isSelected) ZestOrange else Color(0xFF334155)),
+                                    modifier = Modifier.clickable { viewModel.setAudioModEffect(effect) }
+                                ) {
+                                    Text(
+                                        text = effect.label,
+                                        color = if (isSelected) Color.White else Color.LightGray,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Bottom AdMob-Style Banner Ad (Matching Screenshot)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Bottom AdMob-Style Banner Ad
                 playerAdCampaign?.let { ad ->
                     Card(
                         shape = RoundedCornerShape(10.dp),
@@ -538,7 +775,6 @@ fun PersistentBottomSheetPlayer(
     } else {
         // ====================================================================
         // COLLAPSED MINI PLAYER (Right above Bottom Navigation)
-        // Matching Screenshot: Cover | Title, Artist | Play Button | 3 Dots
         // ====================================================================
         Surface(
             color = Color(0xFF0F172A).copy(alpha = 0.98f),
@@ -550,7 +786,6 @@ fun PersistentBottomSheetPlayer(
                 .testTag("mini_player")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Top Progress line
                 val frac = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 LinearProgressIndicator(
                     progress = { frac },
@@ -613,7 +848,6 @@ fun PersistentBottomSheetPlayer(
                         }
                     }
 
-                    // Play/Pause Circle Button & 3-Dots Menu
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = { viewModel.togglePlayPause() },

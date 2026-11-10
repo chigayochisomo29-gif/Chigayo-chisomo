@@ -15,6 +15,7 @@ data class User(
 ) {
     val isArtist: Boolean get() = role == UserRole.ARTIST
     val isAdmin: Boolean get() = role == UserRole.ADMIN
+    val artistProfileId: String? get() = if (isArtist) id else null
 }
 
 data class VerificationRequest(
@@ -520,3 +521,19 @@ data class WithdrawalTransaction(
     val createdAt: Long = System.currentTimeMillis(),
     val completedAt: Long? = null
 )
+
+data class SongComment(
+    val id: String,
+    val songId: String,
+    val userId: String,
+    val userName: String,
+    val text: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+enum class AudioModEffect(val label: String, val speed: Float, val pitch: Float) {
+    NORMAL("Normal", 1.0f, 1.0f),
+    SLOWED("Slowed & Reverb", 0.85f, 0.85f),
+    SPED_UP("Sped Up", 1.25f, 1.15f),
+    NIGHTCORE("Nightcore", 1.35f, 1.3f)
+}

@@ -18,6 +18,8 @@ import com.example.data.model.PlatformWallet
 import com.example.data.model.WithdrawalTransaction
 import com.example.data.model.PayoutDestination
 import com.example.data.model.PayoutStatus
+import com.example.data.model.SongComment
+import com.example.data.model.Playlist
 
 @Entity(tableName = "cached_songs")
 data class SongEntity(
@@ -545,3 +547,87 @@ data class WithdrawalTransactionEntity(
         completedAt = completedAt
     )
 }
+
+@Entity(
+    tableName = "song_comments",
+    indices = [Index(value = ["songId"])]
+)
+data class SongCommentEntity(
+    @PrimaryKey val id: String,
+    val songId: String,
+    val userId: String,
+    val userName: String,
+    val text: String,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    fun toModel(): SongComment = SongComment(
+        id = id,
+        songId = songId,
+        userId = userId,
+        userName = userName,
+        text = text,
+        createdAt = createdAt
+    )
+}
+
+@Entity(
+    tableName = "user_playlists",
+    indices = [Index(value = ["userId"])]
+)
+data class PlaylistEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val title: String,
+    val description: String = "",
+    val coverUrl: String? = null,
+    val songCount: Int = 0,
+    val isPublic: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    fun toModel(): Playlist = Playlist(
+        id = id,
+        userId = userId,
+        title = title,
+        description = description,
+        coverUrl = coverUrl,
+        songCount = songCount,
+        isPublic = isPublic,
+        createdAt = createdAt
+    )
+
+    companion object {
+        fun fromModel(model: Playlist): PlaylistEntity = PlaylistEntity(
+            id = model.id,
+            userId = model.userId,
+            title = model.title,
+            description = model.description,
+            coverUrl = model.coverUrl,
+            songCount = model.songCount,
+            isPublic = model.isPublic,
+            createdAt = model.createdAt
+        )
+    }
+}
+
+@Entity(
+    tableName = "playlist_songs",
+    primaryKeys = ["playlistId", "songId"],
+    indices = [Index(value = ["playlistId"]), Index(value = ["songId"])]
+)
+data class PlaylistSongEntity(
+    val playlistId: String,
+    val songId: String,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "user_listening_history",
+    indices = [Index(value = ["userId", "songId"])]
+)
+data class UserListeningHistoryEntity(
+    @PrimaryKey val id: String, // "hist_${userId}_${songId}"
+    val userId: String,
+    val songId: String,
+    val playedAt: Long = System.currentTimeMillis()
+)
+

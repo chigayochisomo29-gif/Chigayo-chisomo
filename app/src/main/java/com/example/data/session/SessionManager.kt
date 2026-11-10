@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.data.model.User
 import com.example.data.model.UserRole
+import com.example.data.model.ListenerSettings
+import com.example.data.model.ArtistPaymentSettings
 import com.example.data.supabase.SupabaseConfig
 
 class SessionManager(private val context: Context) {
@@ -93,6 +95,109 @@ class SessionManager(private val context: Context) {
     var isAdsEnabled: Boolean
         get() = prefs.getBoolean(KEY_ADS_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_ADS_ENABLED, value).apply()
+
+    // ========================================================================
+    // PERMANENT SETTINGS PERSISTENCE
+    // ========================================================================
+    fun saveListenerSettings(userId: String?, settings: ListenerSettings) {
+        val key = if (userId.isNullOrBlank()) "settings_listener_default" else "settings_listener_$userId"
+        val json = org.json.JSONObject().apply {
+            put("audioQuality", settings.audioQuality)
+            put("crossfadeSeconds", settings.crossfadeSeconds)
+            put("isAutoplayEnabled", settings.isAutoplayEnabled)
+            put("isDownloadWifiOnly", settings.isDownloadWifiOnly)
+            put("isPrivateSession", settings.isPrivateSession)
+            put("isShareListeningActivity", settings.isShareListeningActivity)
+            put("notifyNewReleases", settings.notifyNewReleases)
+            put("notifyWeeklyCharts", settings.notifyWeeklyCharts)
+            put("isVipSubscriptionActive", settings.isVipSubscriptionActive)
+        }
+        prefs.edit().putString(key, json.toString()).apply()
+    }
+
+    fun getListenerSettings(userId: String?): ListenerSettings {
+        val key = if (userId.isNullOrBlank()) "settings_listener_default" else "settings_listener_$userId"
+        val raw = prefs.getString(key, null) ?: prefs.getString("settings_listener_default", null)
+        if (raw.isNullOrBlank()) return ListenerSettings()
+        return try {
+            val json = org.json.JSONObject(raw)
+            ListenerSettings(
+                audioQuality = json.optString("audioQuality", "High (320 kbps)"),
+                crossfadeSeconds = json.optInt("crossfadeSeconds", 3),
+                isAutoplayEnabled = json.optBoolean("isAutoplayEnabled", true),
+                isDownloadWifiOnly = json.optBoolean("isDownloadWifiOnly", true),
+                isPrivateSession = json.optBoolean("isPrivateSession", false),
+                isShareListeningActivity = json.optBoolean("isShareListeningActivity", true),
+                notifyNewReleases = json.optBoolean("notifyNewReleases", true),
+                notifyWeeklyCharts = json.optBoolean("notifyWeeklyCharts", true),
+                isVipSubscriptionActive = json.optBoolean("isVipSubscriptionActive", false)
+            )
+        } catch (e: Exception) {
+            ListenerSettings()
+        }
+    }
+
+    fun saveArtistPaymentSettings(artistId: String?, settings: ArtistPaymentSettings) {
+        val key = if (artistId.isNullOrBlank()) "settings_payment_default" else "settings_payment_$artistId"
+        val json = org.json.JSONObject().apply {
+            put("airtelMoneyPhone", settings.airtelMoneyPhone)
+            put("tnmMpambaPhone", settings.tnmMpambaPhone)
+            put("availableBalanceMwk", settings.availableBalanceMwk)
+            put("pendingWithdrawalsMwk", settings.pendingWithdrawalsMwk)
+        }
+        prefs.edit().putString(key, json.toString()).apply()
+    }
+
+    fun getArtistPaymentSettings(artistId: String?): ArtistPaymentSettings {
+        val key = if (artistId.isNullOrBlank()) "settings_payment_default" else "settings_payment_$artistId"
+        val raw = prefs.getString(key, null) ?: prefs.getString("settings_payment_default", null)
+        if (raw.isNullOrBlank()) return ArtistPaymentSettings()
+        return try {
+            val json = org.json.JSONObject(raw)
+            ArtistPaymentSettings(
+                airtelMoneyPhone = json.optString("airtelMoneyPhone", "0991234567"),
+                tnmMpambaPhone = json.optString("tnmMpambaPhone", "0881234567"),
+                availableBalanceMwk = json.optLong("availableBalanceMwk", 142500L),
+                pendingWithdrawalsMwk = json.optLong("pendingWithdrawalsMwk", 0L)
+            )
+        } catch (e: Exception) {
+            ArtistPaymentSettings()
+        }
+    }
+
+    fun saveSelectedLanguage(lang: String) {
+        prefs.edit().putString("app_language", lang).apply()
+    }
+
+    fun getSelectedLanguage(): String {
+        return prefs.getString("app_language", "English") ?: "English"
+    }
+
+    fun saveDataSaverEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("data_saver_enabled", enabled).apply()
+    }
+
+    fun isDataSaverEnabled(): Boolean {
+        return prefs.getBoolean("data_saver_enabled", false)
+    }
+
+    fun updateUserCredentialsProfile(user: User) {
+        val cleanEmail = user.email.lowercase().trim()
+        val stored = prefs.getString("cred_$cleanEmail", null) ?: return
+        try {
+            val json = org.json.JSONObject(stored).apply {
+                put("fullName", user.fullName)
+                put("username", user.username)
+                put("bio", user.bio)
+                put("avatarUrl", user.avatarUrl ?: "")
+                put("coverUrl", user.coverUrl ?: "")
+                put("isVerified", user.isVerified || user.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(cleanEmail))
+            }
+            prefs.edit().putString("cred_$cleanEmail", json.toString()).apply()
+        } catch (e: Exception) {
+            // Ignore
+        }
+    }
 
     // ========================================================================
     // CREDENTIAL REGISTRY & EXACT PASSWORD VERIFICATION

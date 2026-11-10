@@ -30,6 +30,9 @@ class ZestMediaRepository(
     val advertisingDao = database.advertisingDao()
     val platformWalletDao = database.platformWalletDao()
     val withdrawalDao = database.withdrawalDao()
+    val songCommentDao = database.songCommentDao()
+    val playlistDao = database.playlistDao()
+    val listeningHistoryDao = database.listeningHistoryDao()
 
     val sessionManager = SessionManager(context)
     val supabaseClient = SupabaseClient()
@@ -59,32 +62,76 @@ class ZestMediaRepository(
         }
         scope.launch {
             seedInitialDatabaseIfEmpty()
+        }
+        scope.launch {
             observeUserLikes()
+        }
+        scope.launch {
             observeUserFollows()
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private suspend fun observeUserFollows() {
-        currentUser.collect { user ->
+        currentUser.flatMapLatest { user ->
             val uid = user?.id ?: "guest_user"
-            artistFollowDao.getFollowedArtistIds(uid).collect { ids ->
-                _followedArtistIds.value = ids.toSet()
-            }
+            artistFollowDao.getFollowedArtistIds(uid)
+        }.collect { ids ->
+            _followedArtistIds.value = ids.toSet()
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun observeUserLikes() {
+        currentUser.flatMapLatest { user ->
+            val uid = user?.id ?: "guest_local"
+            likedSongDao.getLikedSongIds(uid)
+        }.collect { ids ->
+            _likedSongIds.value = ids.toSet()
         }
     }
 
     suspend fun toggleFollowArtist(artistId: String): Boolean = withContext(Dispatchers.IO) {
-        val uid = currentUser.value?.id ?: "guest_user"
+        val user = currentUser.value
+        val uid = user?.id ?: "guest_user"
+        // Prevent users from following themselves or their own artist profile
+        if (uid == artistId || (user?.artistProfileId != null && user.artistProfileId == artistId)) {
+            return@withContext false
+        }
         val following = artistFollowDao.isFollowing(artistId, uid)
         if (following) {
             artistFollowDao.deleteFollow(artistId, uid)
             artistDao.updateFollowersCount(artistId, -1)
+            _followedArtistIds.value = _followedArtistIds.value - artistId
+            scope.launch { supabaseClient.syncFollow(artistId, uid, false) }
             false
         } else {
             artistFollowDao.insertFollow(ArtistFollowEntity("follow_${artistId}_$uid", artistId, uid))
             artistDao.updateFollowersCount(artistId, 1)
+            _followedArtistIds.value = _followedArtistIds.value + artistId
+            scope.launch { supabaseClient.syncFollow(artistId, uid, true) }
             true
         }
+    }
+
+    fun getCommentsForSong(songId: String): Flow<List<com.example.data.model.SongComment>> =
+        songCommentDao.getCommentsForSong(songId).map { list -> list.map { it.toModel() } }
+
+    suspend fun addComment(songId: String, text: String): Boolean = withContext(Dispatchers.IO) {
+        if (text.isBlank()) return@withContext false
+        val user = currentUser.value
+        val uid = user?.id ?: "guest_user"
+        val uname = user?.fullName?.ifBlank { null } ?: user?.email?.substringBefore("@") ?: "Malawian Listener"
+        val comment = SongCommentEntity(
+            id = "cmt_${System.currentTimeMillis()}_${(100..999).random()}",
+            songId = songId,
+            userId = uid,
+            userName = uname,
+            text = text.trim(),
+            createdAt = System.currentTimeMillis()
+        )
+        songCommentDao.insertComment(comment)
+        true
     }
 
     fun isArtistFollowed(artistId: String): Flow<Boolean> {
@@ -95,18 +142,6 @@ class ZestMediaRepository(
     }
 
     fun getFollowersCount(artistId: String): Flow<Int> = artistFollowDao.getFollowersCount(artistId)
-
-    private suspend fun observeUserLikes() {
-        currentUser.collect { user ->
-            if (user != null) {
-                likedSongDao.getLikedSongIds(user.id).collect { ids ->
-                    _likedSongIds.value = ids.toSet()
-                }
-            } else {
-                _likedSongIds.value = emptySet()
-            }
-        }
-    }
 
     val approvedSongs: Flow<List<Song>> = songDao.getAllApprovedSongs().map { entities ->
         entities.map { it.toSong() }
@@ -138,15 +173,58 @@ class ZestMediaRepository(
         if (isLiked) {
             likedSongDao.removeLike(song.id, userId)
             songDao.updateLikeStatus(song.id, false)
+            _likedSongIds.value = _likedSongIds.value - song.id
+            scope.launch { supabaseClient.syncSongLike(song.id, userId, false) }
         } else {
             likedSongDao.addLike(LikedSongEntity(songId = song.id, userId = userId))
             songDao.updateLikeStatus(song.id, true)
+            _likedSongIds.value = _likedSongIds.value + song.id
+            scope.launch { supabaseClient.syncSongLike(song.id, userId, true) }
         }
     }
 
-    suspend fun recordSongPlay(songId: String) = withContext(Dispatchers.IO) {
-        songDao.incrementPlayCount(songId)
+    fun getPlaylistsForUser(userId: String): Flow<List<Playlist>> =
+        playlistDao.getPlaylistsForUser(userId).map { list -> list.map { it.toModel() } }
+
+    suspend fun createPlaylist(userId: String, title: String, description: String): Playlist = withContext(Dispatchers.IO) {
+        val pl = Playlist(
+            id = "pl_${System.currentTimeMillis()}",
+            userId = userId,
+            title = title,
+            description = description,
+            coverUrl = null,
+            songCount = 0
+        )
+        playlistDao.insertPlaylist(PlaylistEntity.fromModel(pl))
+        scope.launch { supabaseClient.syncPlaylist(pl.id, userId, title, description) }
+        pl
     }
+
+    suspend fun deletePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        playlistDao.deletePlaylist(playlistId)
+    }
+
+    suspend fun addSongToPlaylist(playlistId: String, songId: String) = withContext(Dispatchers.IO) {
+        playlistDao.addSongToPlaylist(PlaylistSongEntity(playlistId, songId))
+        playlistDao.updateSongCount(playlistId)
+    }
+
+    suspend fun removeSongFromPlaylist(playlistId: String, songId: String) = withContext(Dispatchers.IO) {
+        playlistDao.removeSongFromPlaylist(playlistId, songId)
+        playlistDao.updateSongCount(playlistId)
+    }
+
+    fun getSongsInPlaylist(playlistId: String): Flow<List<Song>> =
+        playlistDao.getSongsInPlaylist(playlistId).map { list -> list.map { it.toSong() } }
+
+    suspend fun recordSongPlay(songId: String, userId: String? = null) = withContext(Dispatchers.IO) {
+        songDao.incrementPlayCount(songId)
+        val uid = userId ?: currentUser.value?.id ?: "guest_local"
+        listeningHistoryDao.recordPlay(UserListeningHistoryEntity("hist_${uid}_$songId", uid, songId, System.currentTimeMillis()))
+    }
+
+    fun getRecentlyPlayedSongs(userId: String): Flow<List<Song>> =
+        listeningHistoryDao.getRecentlyPlayedSongs(userId).map { list -> list.map { it.toSong() } }
 
     suspend fun searchSongs(query: String): Flow<List<Song>> = withContext(Dispatchers.IO) {
         songDao.searchSongs(query.trim()).map { list -> list.map { it.toSong() } }
@@ -279,13 +357,26 @@ class ZestMediaRepository(
 
     fun updateLocalUser(updated: User) {
         sessionManager.saveUserSession(updated)
+        sessionManager.updateUserCredentialsProfile(updated)
         _currentUser.value = updated
+        scope.launch(Dispatchers.IO) {
+            val artist = artistDao.getArtistById(updated.id)
+            if (artist != null) {
+                artistDao.insertArtists(listOf(artist.copy(
+                    artistName = updated.fullName,
+                    bio = updated.bio.ifBlank { artist.bio },
+                    avatarUrl = updated.avatarUrl ?: artist.avatarUrl,
+                    bannerUrl = updated.coverUrl ?: artist.bannerUrl
+                )))
+            }
+        }
     }
 
     fun logout() {
         sessionManager.clearSession()
         _currentUser.value = null
         _likedSongIds.value = emptySet()
+        _followedArtistIds.value = emptySet()
     }
 
     // ========================================================================
@@ -578,6 +669,44 @@ class ZestMediaRepository(
         likedSongDao.addLike(LikedSongEntity(songId = "s_04", userId = "guest_local"))
         likedSongDao.addLike(LikedSongEntity(songId = "s_06", userId = "guest_local"))
 
+        // Seed default curated playlists into Room
+        val defaultPlaylists = listOf(
+            PlaylistEntity(
+                id = "pl_01",
+                userId = "guest_local",
+                title = "Lilongwe Vibes",
+                description = "My favourite modern Malawian afro-pop tracks",
+                coverUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&q=80",
+                songCount = 4
+            ),
+            PlaylistEntity(
+                id = "pl_02",
+                userId = "guest_local",
+                title = "Blantyre Acoustic Sessions",
+                description = "Relaxing local melodies & live acoustic recordings",
+                coverUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&q=80",
+                songCount = 3
+            ),
+            PlaylistEntity(
+                id = "pl_03",
+                userId = "guest_local",
+                title = "Sunday Gospel Malawi",
+                description = "Inspirational local worship & praise songs",
+                coverUrl = "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&q=80",
+                songCount = 2
+            )
+        )
+        playlistDao.insertPlaylists(defaultPlaylists)
+        playlistDao.addSongToPlaylist(PlaylistSongEntity("pl_01", "s_01"))
+        playlistDao.addSongToPlaylist(PlaylistSongEntity("pl_01", "s_02"))
+        playlistDao.addSongToPlaylist(PlaylistSongEntity("pl_01", "s_06"))
+        playlistDao.addSongToPlaylist(PlaylistSongEntity("pl_01", "s_07"))
+        playlistDao.addSongToPlaylist(PlaylistSongEntity("pl_02", "s_03"))
+        playlistDao.addSongToPlaylist(PlaylistSongEntity("pl_02", "s_05"))
+        playlistDao.addSongToPlaylist(PlaylistSongEntity("pl_02", "s_08"))
+        playlistDao.addSongToPlaylist(PlaylistSongEntity("pl_03", "s_02"))
+        playlistDao.addSongToPlaylist(PlaylistSongEntity("pl_03", "s_09"))
+
         // Seed initial personalized performance messages for Malawian artists
         seedInitialArtistMessages()
         seedInitialFinancialRecords()
@@ -791,6 +920,8 @@ class ZestMediaRepository(
         val providerRef = "$providerPrefix-${System.currentTimeMillis().toString().takeLast(8)}"
         val idempotencyKey = "IDEMP_${System.currentTimeMillis()}_${(1000..9999).random()}"
 
+        // Safe financial gateway flow: Never simulate instantaneous fake success.
+        // Payout starts as PENDING until verified by the telecom/payment gateway callback.
         val txEntity = WithdrawalTransactionEntity(
             id = txId,
             walletType = walletType,
@@ -801,49 +932,77 @@ class ZestMediaRepository(
             amountMwk = amountMwk,
             feeMwk = fee,
             netAmountMwk = netAmount,
-            status = PayoutStatus.SUCCESSFUL.name,
+            status = PayoutStatus.PROCESSING.name,
             providerRef = providerRef,
             idempotencyKey = idempotencyKey,
-            notes = "Payout to ${provider.displayName} ($cleanPhone) confirmed. Fee: MK %.2f".format(fee),
-            isSandboxMode = true,
+            notes = "Transfer initiated to ${provider.displayName} ($cleanPhone). Provider Ref: $providerRef. Pending merchant gateway settlement callback.",
+            isSandboxMode = false,
             createdAt = System.currentTimeMillis(),
-            completedAt = System.currentTimeMillis()
+            completedAt = null
         )
         withdrawalDao.insertTransaction(txEntity)
 
-        // Deduct from wallet upon verified success
-        if (walletType == "PLATFORM") {
-            platformWalletDao.recordPlatformWithdrawal(amountMwk)
-        } else {
-            val mon = monetizationDao.getArtistMonetizationSync(ownerId)
-            if (mon != null) {
-                monetizationDao.upsertArtistMonetization(
-                    mon.copy(
-                        availableBalanceMwk = (mon.availableBalanceMwk - amountMwk).coerceAtLeast(0.0),
-                        totalWithdrawnMwk = mon.totalWithdrawnMwk + amountMwk
-                    )
-                )
-            }
+        // Return the pending transaction (balance is deducted only upon verified settlement callback)
+        Result.success(txEntity.toModel())
+    }
+
+    suspend fun settleWithdrawalTransaction(
+        txId: String,
+        isSuccess: Boolean,
+        adminNote: String? = null
+    ): Result<WithdrawalTransaction> = withContext(Dispatchers.IO) {
+        val tx = withdrawalDao.getTransactionById(txId)
+            ?: return@withContext Result.failure(IllegalArgumentException("Transaction not found: $txId"))
+
+        if (tx.status == PayoutStatus.SUCCESSFUL.name) {
+            return@withContext Result.failure(IllegalStateException("Transaction is already settled and finalized."))
         }
 
-        // Also record in legacy admin_withdrawal_logs for historical parity
-        financialDao.insertWithdrawalLog(
-            AdminWithdrawalLogEntity(
-                id = txId,
-                artistId = ownerId,
-                artistName = ownerName,
-                amountMwk = amountMwk,
-                provider = provider.displayName,
-                recipientPhone = cleanPhone,
-                recipientName = ownerName,
-                transactionRef = providerRef,
-                status = "COMPLETED",
-                notes = "Automated mobile money payout via ${provider.displayName}",
-                timestamp = System.currentTimeMillis()
-            )
-        )
+        if (isSuccess) {
+            // Deduct balance safely and atomically
+            if (tx.walletType == "PLATFORM") {
+                platformWalletDao.recordPlatformWithdrawal(tx.amountMwk)
+            } else {
+                val mon = monetizationDao.getArtistMonetizationSync(tx.ownerId)
+                if (mon != null) {
+                    monetizationDao.upsertArtistMonetization(
+                        mon.copy(
+                            availableBalanceMwk = (mon.availableBalanceMwk - tx.amountMwk).coerceAtLeast(0.0),
+                            totalWithdrawnMwk = mon.totalWithdrawnMwk + tx.amountMwk
+                        )
+                    )
+                }
+            }
 
-        Result.success(txEntity.toModel())
+            val updatedNotes = adminNote ?: "Disbursement verified by ${tx.provider} network gateway."
+            withdrawalDao.updateTransactionStatus(
+                id = tx.id,
+                status = PayoutStatus.SUCCESSFUL.name,
+                completedAt = System.currentTimeMillis(),
+                notes = updatedNotes
+            )
+            val updated = tx.copy(
+                status = PayoutStatus.SUCCESSFUL.name,
+                completedAt = System.currentTimeMillis(),
+                notes = updatedNotes
+            )
+            Result.success(updated.toModel())
+        } else {
+            // Failed: balance is NOT deducted
+            val failureNotes = adminNote ?: "Payment gateway rejected transfer or insufficient wallet routing."
+            withdrawalDao.updateTransactionStatus(
+                id = tx.id,
+                status = PayoutStatus.FAILED.name,
+                completedAt = System.currentTimeMillis(),
+                notes = failureNotes
+            )
+            val updated = tx.copy(
+                status = PayoutStatus.FAILED.name,
+                completedAt = System.currentTimeMillis(),
+                notes = failureNotes
+            )
+            Result.success(updated.toModel())
+        }
     }
 
     private suspend fun seedInitialArtistMessages() {

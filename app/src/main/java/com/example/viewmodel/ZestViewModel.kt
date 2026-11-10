@@ -93,6 +93,11 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     val followedArtistIds: StateFlow<Set<String>> = repository.followedArtistIds
 
     fun toggleFollowArtist(artistId: String) {
+        val user = currentUser.value
+        if (user != null && (user.id == artistId || (user.artistProfileId != null && user.artistProfileId == artistId))) {
+            showToast("You cannot follow your own artist profile.")
+            return
+        }
         viewModelScope.launch {
             val artist = artists.value.firstOrNull { it.id == artistId }
             val following = repository.toggleFollowArtist(artistId)
@@ -107,6 +112,30 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleFollowArtist(artist: Artist) {
         toggleFollowArtist(artist.id)
+    }
+
+    // AudioMod Effects & Volume Controls
+    val audioModEffect: StateFlow<com.example.data.model.AudioModEffect> = playerManager.audioModEffect
+    fun setAudioModEffect(effect: com.example.data.model.AudioModEffect) {
+        playerManager.setAudioModEffect(effect)
+        showToast("Audio effect: ${effect.label}")
+    }
+
+    val playerVolume: StateFlow<Float> = playerManager.volume
+    fun setPlayerVolume(vol: Float) = playerManager.setVolume(vol)
+
+    // Song Comments
+    fun getCommentsForSong(songId: String): Flow<List<com.example.data.model.SongComment>> =
+        repository.getCommentsForSong(songId)
+
+    fun addSongComment(songId: String, text: String) {
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            val ok = repository.addComment(songId, text)
+            if (ok) {
+                showToast("Comment posted!")
+            }
+        }
     }
 
     // Dismissible promo banner on discover
@@ -172,10 +201,26 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             )
             if (result.isSuccess) {
                 val tx = result.getOrThrow()
-                showToast("Withdrawal successful! Ref: ${tx.providerRef}. MK %,.2f sent to $phoneNumber via ${provider.displayName}".format(tx.netAmountMwk))
+                showToast("Withdrawal initiated! Ref: ${tx.providerRef}. MK %,.2f via ${provider.displayName} pending gateway verification.".format(tx.netAmountMwk))
                 onSuccess(tx)
             } else {
                 showToast("Withdrawal failed: ${result.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun settlePayout(txId: String, isApproved: Boolean, adminNote: String? = null) {
+        viewModelScope.launch {
+            val result = repository.settleWithdrawalTransaction(txId, isApproved, adminNote)
+            if (result.isSuccess) {
+                val tx = result.getOrThrow()
+                if (tx.status == com.example.data.model.PayoutStatus.SUCCESSFUL) {
+                    showToast("Payout ${tx.providerRef} verified & settled! Funds disbursed.")
+                } else {
+                    showToast("Payout ${tx.providerRef} marked as ${tx.status.label}.")
+                }
+            } else {
+                showToast("Settlement failed: ${result.exceptionOrNull()?.message}")
             }
         }
     }
@@ -248,6 +293,13 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     init {
         playerManager.onSleepTimerFinished = {
             showToast("Sleep timer finished: Playback paused.")
+        }
+        viewModelScope.launch {
+            currentUser.collect { user ->
+                val uid = user?.id
+                _listenerSettings.value = repository.sessionManager.getListenerSettings(uid)
+                _artistPaymentSettings.value = repository.sessionManager.getArtistPaymentSettings(uid)
+            }
         }
     }
 
@@ -834,14 +886,20 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Role-specific settings: Artist Payout & Balance
-    private val _artistPaymentSettings = MutableStateFlow(ArtistPaymentSettings())
+    private val _artistPaymentSettings = MutableStateFlow(
+        repository.sessionManager.getArtistPaymentSettings(repository.currentUser.value?.id)
+    )
     val artistPaymentSettings: StateFlow<ArtistPaymentSettings> = _artistPaymentSettings.asStateFlow()
 
     fun updateArtistPaymentMethods(airtelPhone: String, mpambaPhone: String) {
-        _artistPaymentSettings.update {
-            it.copy(airtelMoneyPhone = airtelPhone.trim(), tnmMpambaPhone = mpambaPhone.trim())
-        }
-        showToast("Payment methods updated successfully.")
+        val updated = _artistPaymentSettings.value.copy(
+            airtelMoneyPhone = airtelPhone.trim(),
+            tnmMpambaPhone = mpambaPhone.trim()
+        )
+        _artistPaymentSettings.value = updated
+        val artistId = currentUser.value?.id
+        repository.sessionManager.saveArtistPaymentSettings(artistId, updated)
+        showToast("Payment methods saved permanently.")
     }
 
     fun requestArtistWithdrawal(method: String, phone: String, amountMwk: Long) {
@@ -854,17 +912,20 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Withdrawal amount exceeds available balance (MK ${current.availableBalanceMwk})")
             return
         }
-        _artistPaymentSettings.update {
-            it.copy(
-                availableBalanceMwk = it.availableBalanceMwk - amountMwk,
-                pendingWithdrawalsMwk = it.pendingWithdrawalsMwk + amountMwk
-            )
-        }
+        val updated = current.copy(
+            availableBalanceMwk = current.availableBalanceMwk - amountMwk,
+            pendingWithdrawalsMwk = current.pendingWithdrawalsMwk + amountMwk
+        )
+        _artistPaymentSettings.value = updated
+        val artistId = currentUser.value?.id
+        repository.sessionManager.saveArtistPaymentSettings(artistId, updated)
         showToast("Withdrawal of MK %,d via %s (%s) submitted to Admin!".format(amountMwk, method, phone))
     }
 
     // Role-specific settings: Listener Preferences
-    private val _listenerSettings = MutableStateFlow(ListenerSettings())
+    private val _listenerSettings = MutableStateFlow(
+        repository.sessionManager.getListenerSettings(repository.currentUser.value?.id)
+    )
     val listenerSettings: StateFlow<ListenerSettings> = _listenerSettings.asStateFlow()
 
     fun updateListenerSettings(
@@ -877,7 +938,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         notifyNewReleases: Boolean = _listenerSettings.value.notifyNewReleases,
         notifyWeeklyCharts: Boolean = _listenerSettings.value.notifyWeeklyCharts
     ) {
-        _listenerSettings.value = ListenerSettings(
+        val updated = ListenerSettings(
             audioQuality = audioQuality,
             crossfadeSeconds = crossfadeSeconds,
             isAutoplayEnabled = isAutoplayEnabled,
@@ -888,12 +949,18 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             notifyWeeklyCharts = notifyWeeklyCharts,
             isVipSubscriptionActive = _listenerSettings.value.isVipSubscriptionActive
         )
-        showToast("Playback preferences updated.")
+        _listenerSettings.value = updated
+        val uid = currentUser.value?.id
+        repository.sessionManager.saveListenerSettings(uid, updated)
+        showToast("Playback preferences saved.")
     }
 
     fun toggleVipSubscription() {
         val curr = _listenerSettings.value.isVipSubscriptionActive
-        _listenerSettings.update { it.copy(isVipSubscriptionActive = !curr) }
+        val updated = _listenerSettings.value.copy(isVipSubscriptionActive = !curr)
+        _listenerSettings.value = updated
+        val uid = currentUser.value?.id
+        repository.sessionManager.saveListenerSettings(uid, updated)
         showToast(if (!curr) "VIP Ad-Free Pass activated!" else "VIP Pass cancelled.")
     }
 
@@ -1040,43 +1107,62 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     // PLAYLISTS, FOLLOWED ARTISTS & ACCOUNT SETTINGS
     // ====================================================================
 
-    private val _userPlaylists = MutableStateFlow<List<Playlist>>(
-        listOf(
-            Playlist(id = "pl_01", userId = "curr", title = "Lilongwe Vibes", description = "My favourite modern Malawian afro-pop tracks", songCount = 12),
-            Playlist(id = "pl_02", userId = "curr", title = "Blantyre Acoustic Sessions", description = "Relaxing local melodies & live recordings", songCount = 8),
-            Playlist(id = "pl_03", userId = "curr", title = "Sunday Gospel Malawi", description = "Inspirational local worship & praise", songCount = 15)
-        )
-    )
-    val userPlaylists: StateFlow<List<Playlist>> = _userPlaylists.asStateFlow()
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val userPlaylists: StateFlow<List<Playlist>> = currentUser
+        .flatMapLatest { user ->
+            val uid = user?.id ?: "guest_local"
+            repository.getPlaylistsForUser(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun createPlaylist(title: String, description: String) {
         if (title.isBlank()) return
-        val pl = Playlist(
-            id = "pl_" + System.currentTimeMillis(),
-            userId = currentUser.value?.id ?: "u_me",
-            title = title.trim(),
-            description = description.trim(),
-            songCount = 0
-        )
-        _userPlaylists.update { listOf(pl) + it }
-        showToast("Playlist '${pl.title}' created!")
+        viewModelScope.launch {
+            val uid = currentUser.value?.id ?: "guest_local"
+            val pl = repository.createPlaylist(uid, title.trim(), description.trim())
+            showToast("Playlist '${pl.title}' created and saved!")
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        viewModelScope.launch {
+            repository.deletePlaylist(playlistId)
+            showToast("Playlist deleted.")
+        }
+    }
+
+    fun addSongToPlaylist(playlistId: String, songId: String) {
+        viewModelScope.launch {
+            repository.addSongToPlaylist(playlistId, songId)
+            showToast("Track added to playlist!")
+        }
+    }
+
+    fun removeSongFromPlaylist(playlistId: String, songId: String) {
+        viewModelScope.launch {
+            repository.removeSongFromPlaylist(playlistId, songId)
+            showToast("Track removed from playlist.")
+        }
     }
 
     // Language & Data Saver Settings
-    private val _selectedLanguage = MutableStateFlow("English")
+    private val _selectedLanguage = MutableStateFlow(repository.sessionManager.getSelectedLanguage())
     val selectedLanguage: StateFlow<String> = _selectedLanguage.asStateFlow()
 
     fun setAppLanguage(lang: String) {
         _selectedLanguage.value = lang
+        repository.sessionManager.saveSelectedLanguage(lang)
         showToast("Language changed to $lang")
     }
 
-    private val _isDataSaverEnabled = MutableStateFlow(false)
+    private val _isDataSaverEnabled = MutableStateFlow(repository.sessionManager.isDataSaverEnabled())
     val isDataSaverEnabled: StateFlow<Boolean> = _isDataSaverEnabled.asStateFlow()
 
     fun toggleDataSaver() {
-        _isDataSaverEnabled.value = !_isDataSaverEnabled.value
-        showToast(if (_isDataSaverEnabled.value) "Data Saver enabled (Low bandwidth audio)" else "Data Saver disabled (Full HQ)")
+        val next = !_isDataSaverEnabled.value
+        _isDataSaverEnabled.value = next
+        repository.sessionManager.saveDataSaverEnabled(next)
+        showToast(if (next) "Data Saver enabled (Low bandwidth audio)" else "Data Saver disabled (Full HQ)")
     }
 
     // ====================================================================

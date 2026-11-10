@@ -301,3 +301,72 @@ interface WithdrawalDao {
     @Query("UPDATE withdrawal_transactions SET status = :status, completedAt = :completedAt, notes = :notes WHERE id = :id")
     suspend fun updateTransactionStatus(id: String, status: String, completedAt: Long?, notes: String)
 }
+
+@Dao
+interface SongCommentDao {
+    @Query("SELECT * FROM song_comments WHERE songId = :songId ORDER BY createdAt DESC")
+    fun getCommentsForSong(songId: String): Flow<List<SongCommentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertComment(comment: SongCommentEntity)
+
+    @Query("DELETE FROM song_comments WHERE id = :commentId")
+    suspend fun deleteComment(commentId: String)
+}
+
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM user_playlists WHERE userId = :userId ORDER BY createdAt DESC")
+    fun getPlaylistsForUser(userId: String): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM user_playlists ORDER BY createdAt DESC")
+    fun getAllPlaylists(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM user_playlists WHERE id = :playlistId LIMIT 1")
+    suspend fun getPlaylistById(playlistId: String): PlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylist(playlist: PlaylistEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylists(playlists: List<PlaylistEntity>)
+
+    @Query("DELETE FROM user_playlists WHERE id = :playlistId")
+    suspend fun deletePlaylist(playlistId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addSongToPlaylist(link: PlaylistSongEntity)
+
+    @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
+    suspend fun removeSongFromPlaylist(playlistId: String, songId: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId)")
+    suspend fun isSongInPlaylist(playlistId: String, songId: String): Boolean
+
+    @Query("UPDATE user_playlists SET songCount = (SELECT COUNT(*) FROM playlist_songs WHERE playlistId = :playlistId) WHERE id = :playlistId")
+    suspend fun updateSongCount(playlistId: String)
+
+    @Query("""
+        SELECT s.* FROM cached_songs s
+        INNER JOIN playlist_songs ps ON s.id = ps.songId
+        WHERE ps.playlistId = :playlistId
+        ORDER BY ps.addedAt DESC
+    """)
+    fun getSongsInPlaylist(playlistId: String): Flow<List<SongEntity>>
+}
+
+@Dao
+interface ListeningHistoryDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun recordPlay(entry: UserListeningHistoryEntity)
+
+    @Query("""
+        SELECT s.* FROM cached_songs s
+        INNER JOIN user_listening_history h ON s.id = h.songId
+        WHERE h.userId = :userId
+        ORDER BY h.playedAt DESC
+        LIMIT 20
+    """)
+    fun getRecentlyPlayedSongs(userId: String): Flow<List<SongEntity>>
+}
+
