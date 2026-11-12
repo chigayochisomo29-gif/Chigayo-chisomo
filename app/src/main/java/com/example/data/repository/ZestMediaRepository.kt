@@ -1,17 +1,24 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Environment
+import android.provider.OpenableColumns
 import com.example.data.local.*
 import com.example.data.model.*
 import com.example.data.session.SessionManager
 import com.example.data.supabase.SupabaseClient
 import com.example.data.supabase.SupabaseConfig
+import com.example.data.supabase.SupabaseStorageClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
 
 class ZestMediaRepository(
     private val context: Context,
@@ -33,9 +40,17 @@ class ZestMediaRepository(
     val songCommentDao = database.songCommentDao()
     val playlistDao = database.playlistDao()
     val listeningHistoryDao = database.listeningHistoryDao()
+    val uploadJobDao = database.uploadJobDao()
 
     val sessionManager = SessionManager(context)
     val supabaseClient = SupabaseClient()
+    val storageClient = SupabaseStorageClient()
+
+    private val _activeUploadJob = MutableStateFlow<UploadJob?>(null)
+    val activeUploadJob: StateFlow<UploadJob?> = _activeUploadJob.asStateFlow()
+
+    private val _downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val downloadProgress: StateFlow<Map<String, Float>> = _downloadProgress.asStateFlow()
 
     val allFinancialRecords: Flow<List<CreatorFinancialRecordEntity>> = financialDao.getAllFinancialRecords()
     fun getFinancialRecordsForArtist(artistId: String): Flow<List<CreatorFinancialRecordEntity>> =
@@ -62,6 +77,8 @@ class ZestMediaRepository(
         }
         scope.launch {
             seedInitialDatabaseIfEmpty()
+            verifyOfflineDownloadsIntegrity()
+            syncPublishedSongsFromCloud()
         }
         scope.launch {
             observeUserLikes()
@@ -147,6 +164,28 @@ class ZestMediaRepository(
         entities.map { it.toSong() }
     }
 
+    val allSongsForAdmin: Flow<List<Song>> = songDao.getAllSongsForAdmin().map { entities ->
+        entities.map { it.toSong() }
+    }
+
+    val pendingApprovalSongs: Flow<List<Song>> = songDao.getPendingApprovalSongs().map { entities ->
+        entities.map { it.toSong() }
+    }
+
+    val allUploadJobs: Flow<List<UploadJob>> = uploadJobDao.getAllJobs().map { entities ->
+        entities.map { it.toModel() }
+    }
+
+    fun getUploadJobsForArtist(artistId: String): Flow<List<UploadJob>> =
+        uploadJobDao.getJobsForArtist(artistId).map { entities ->
+            entities.map { it.toModel() }
+        }
+
+    fun getSongsForArtist(artistId: String): Flow<List<Song>> =
+        songDao.getSongsForArtist(artistId).map { entities ->
+            entities.map { it.toSong() }
+        }
+
     fun getLikedSongs(userId: String? = currentUser.value?.id): Flow<List<Song>> {
         val uid = userId ?: currentUser.value?.id ?: ""
         return if (uid.isNotBlank()) {
@@ -230,51 +269,150 @@ class ZestMediaRepository(
         songDao.searchSongs(query.trim()).map { list -> list.map { it.toSong() } }
     }
 
+    suspend fun verifyOfflineDownloadsIntegrity() = withContext(Dispatchers.IO) {
+        val currentDownloads = offlineDownloadDao.getAllDownloads().firstOrNull() ?: emptyList()
+        currentDownloads.forEach { dl ->
+            val f = File(dl.localFilePath)
+            if (!f.exists() || f.length() <= 0L) {
+                offlineDownloadDao.deleteDownload(dl.songId)
+                songDao.updateDownloadStatus(dl.songId, false, null)
+            }
+        }
+    }
+
+    suspend fun syncPublishedSongsFromCloud() = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured) return@withContext
+        val token = currentUser.value?.authToken
+        val remote = storageClient.fetchPublishedSongs(token)
+        if (remote.isSuccess) {
+            val remoteSongs = remote.getOrThrow()
+            remoteSongs.forEach { s ->
+                val local = songDao.getSongById(s.id)
+                val merged = s.copy(
+                    isLiked = local?.isLiked ?: s.isLiked,
+                    isOfflineDownloaded = local?.isOfflineDownloaded ?: false,
+                    localFilePath = local?.localFilePath
+                )
+                songDao.insertSong(SongEntity.fromSong(merged))
+            }
+        }
+    }
+
+    suspend fun resolvePlayableStream(song: Song): Pair<String?, Map<String, String>?> = withContext(Dispatchers.IO) {
+        // 1. Offline file verified on disk -> AudioPlayerManager reads localFilePath directly
+        val localPath = song.localFilePath
+        if (song.isOfflineDownloaded && !localPath.isNullOrBlank()) {
+            val f = File(localPath)
+            if (f.exists() && f.length() > 0L) {
+                return@withContext null to null
+            }
+        }
+
+        // 2. Private upload awaiting admin approval -> issue short-lived signed URL
+        if (song.audioBucket == AudioStorageValidator.BUCKET_PRIVATE_UPLOADS && song.audioObjectPath.isNotBlank()) {
+            val token = currentUser.value?.authToken
+            val signed = storageClient.createSignedUrl(
+                bucket = AudioStorageValidator.BUCKET_PRIVATE_UPLOADS,
+                objectPath = song.audioObjectPath,
+                expiresInSeconds = 3600,
+                authToken = token
+            )
+            if (signed.isSuccess) {
+                return@withContext signed.getOrThrow() to null
+            }
+            val authUrl = "${SupabaseConfig.supabaseUrl.trimEnd('/')}/storage/v1/object/authenticated/${song.audioBucket}/${song.audioObjectPath.trimStart('/')}"
+            val cleanTok = token?.takeIf { it.isNotBlank() && !it.startsWith("local_") && !it.startsWith("google_oauth_token_") }
+                ?: SupabaseConfig.supabaseAnonKey
+            val headers = mapOf(
+                "apikey" to SupabaseConfig.supabaseAnonKey,
+                "Authorization" to "Bearer $cleanTok"
+            )
+            return@withContext authUrl to headers
+        }
+
+        // 3. Published cloud audio object in public 'music' bucket
+        if (song.audioBucket == AudioStorageValidator.BUCKET_MUSIC && song.audioObjectPath.isNotBlank() && SupabaseConfig.isConfigured) {
+            val publicUrl = storageClient.getPublicUrl(AudioStorageValidator.BUCKET_MUSIC, song.audioObjectPath)
+            return@withContext publicUrl to null
+        }
+
+        // 4. Direct audioUrl fallback (HTTP(S) stream or local staged file)
+        return@withContext song.audioUrl.takeIf { it.isNotBlank() } to null
+    }
+
     suspend fun downloadSongForOffline(song: Song): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val dir = File(context.filesDir, "offline_tracks")
+            val musicRoot = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+            val dir = if (musicRoot != null) File(musicRoot, "ZestMedia") else File(context.filesDir, "offline_tracks")
             if (!dir.exists()) dir.mkdirs()
-            val file = File(dir, "${song.id}.wav")
+
+            val ext = if (AudioStorageValidator.isBundledCatalogTrackId(song.id)) {
+                "wav"
+            } else {
+                song.audioFormat.lowercase().takeIf { it in AudioStorageValidator.SUPPORTED_AUDIO_EXTENSIONS } ?: "mp3"
+            }
+            val safeTitle = AudioStorageValidator.sanitizePathSegment(song.title).take(32)
+            val file = File(dir, "${song.id}_${safeTitle}.$ext")
+
+            _downloadProgress.update { it + (song.id to 0.05f) }
 
             var written = false
-            // 1. Try reading from bundled assets
-            val assetName = "tracks/${song.id}.wav"
-            try {
-                context.assets.open(assetName).use { input ->
-                    file.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                written = file.length() > 0
-            } catch (_: Exception) {
-                written = false
-            }
 
-            // 2. If not found in assets, download from remote URL
-            if (!written && song.audioUrl.isNotBlank() && (song.audioUrl.startsWith("http://") || song.audioUrl.startsWith("https://"))) {
+            // 1. Copy bundled asset track ONLY if song is one of the 11 bundled catalog tracks (s_01..s_11)
+            if (AudioStorageValidator.isBundledCatalogTrackId(song.id)) {
+                val assetName = "tracks/${song.id}.wav"
                 try {
-                    val url = java.net.URL(song.audioUrl)
-                    val conn = url.openConnection() as java.net.HttpURLConnection
-                    conn.connectTimeout = 10000
-                    conn.readTimeout = 10000
-                    conn.inputStream.use { input ->
+                    context.assets.open(assetName).use { input ->
                         file.outputStream().use { output ->
                             input.copyTo(output)
                         }
                     }
-                    written = file.length() > 0
+                    written = file.exists() && file.length() > 0L
+                    if (written) {
+                        _downloadProgress.update { it + (song.id to 1.0f) }
+                    }
                 } catch (_: Exception) {
                     written = false
                 }
             }
 
-            // 3. Fallback to default asset track s_01.wav if needed
-            if (!written || file.length() == 0L) {
-                context.assets.open("tracks/s_01.wav").use { input ->
-                    file.outputStream().use { output ->
-                        input.copyTo(output)
+            // 2. Download actual cloud/remote audio file via OkHttp streaming
+            if (!written) {
+                val (resolvedUrl, _) = resolvePlayableStream(song)
+                val targetUrl = resolvedUrl ?: song.audioUrl
+                if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
+                    val dlRes = storageClient.downloadToFileWithProgress(
+                        url = targetUrl,
+                        targetFile = file,
+                        authToken = currentUser.value?.authToken,
+                        onProgress = { pct ->
+                            _downloadProgress.update { it + (song.id to pct) }
+                        }
+                    )
+                    if (dlRes.isFailure) {
+                        _downloadProgress.update { it - song.id }
+                        return@withContext Result.failure(
+                            dlRes.exceptionOrNull() ?: IllegalStateException("Failed to download audio from cloud storage.")
+                        )
+                    }
+                    written = file.exists() && file.length() > 0L
+                } else if (targetUrl.startsWith("/") || targetUrl.startsWith("file://")) {
+                    val srcFile = File(targetUrl.removePrefix("file://"))
+                    if (srcFile.exists() && srcFile.length() > 0L) {
+                        srcFile.copyTo(file, overwrite = true)
+                        written = file.exists() && file.length() > 0L
+                        _downloadProgress.update { it + (song.id to 1.0f) }
                     }
                 }
+            }
+
+            // Never mark a song downloaded unless a verified, non-empty file actually exists on disk
+            if (!written || !file.exists() || file.length() <= 0L) {
+                if (file.exists()) file.delete()
+                _downloadProgress.update { it - song.id }
+                return@withContext Result.failure(
+                    IllegalStateException("Offline download failed: valid audio file could not be verified on device.")
+                )
             }
 
             val sizeMb = (file.length() / (1024f * 1024f)).coerceAtLeast(0.1f)
@@ -291,23 +429,22 @@ class ZestMediaRepository(
             )
             offlineDownloadDao.insertDownload(download)
             songDao.updateDownloadStatus(song.id, true, file.absolutePath)
+            _downloadProgress.update { it - song.id }
             Result.success(file.absolutePath)
         } catch (e: Exception) {
+            _downloadProgress.update { it - song.id }
             Result.failure(e)
         }
     }
 
     suspend fun deleteOfflineDownload(songId: String) = withContext(Dispatchers.IO) {
         try {
+            val dl = offlineDownloadDao.getDownload(songId)
             val song = songDao.getSongById(songId)
-            val path = song?.localFilePath
-            if (path != null) {
+            listOfNotNull(dl?.localFilePath, song?.localFilePath).distinct().forEach { path ->
                 val f = File(path)
                 if (f.exists()) f.delete()
             }
-            val dir = File(context.filesDir, "offline_tracks")
-            val alt = File(dir, "$songId.wav")
-            if (alt.exists()) alt.delete()
         } catch (_: Exception) {}
         offlineDownloadDao.deleteDownload(songId)
         songDao.updateDownloadStatus(songId, false, null)
@@ -318,41 +455,671 @@ class ZestMediaRepository(
     }
 
     suspend fun deleteSong(songId: String) = withContext(Dispatchers.IO) {
+        val song = songDao.getSongById(songId)
         songDao.deleteSongById(songId)
-        offlineDownloadDao.deleteDownload(songId)
+        deleteOfflineDownload(songId)
         val uid = currentUser.value?.id
         if (uid != null) {
             likedSongDao.removeLike(songId, uid)
         }
+        if (song != null && SupabaseConfig.isConfigured) {
+            val token = currentUser.value?.authToken
+            if (song.audioObjectPath.isNotBlank()) {
+                storageClient.deleteObjects(song.audioBucket, listOf(song.audioObjectPath), token)
+            }
+            if (song.artworkObjectPath.isNotBlank()) {
+                storageClient.deleteObjects(song.artworkBucket, listOf(song.artworkObjectPath), token)
+            }
+            storageClient.deleteSongRecord(songId, token)
+        }
     }
 
-    suspend fun uploadSong(
+    suspend fun uploadSongWithCloudStorage(
         title: String,
         genre: String,
-        artistName: String,
-        artistId: String,
-        audioPathOrUrl: String,
-        coverPathOrUrl: String?,
+        releaseYear: String = "2026",
+        audioUriString: String,
+        coverUriString: String,
         lyrics: String?
-    ): Song = withContext(Dispatchers.IO) {
-        val songId = "s_upl_" + System.currentTimeMillis()
-        val newSong = SongEntity(
-            id = songId,
-            title = title.trim(),
-            artistId = artistId,
-            artistName = artistName.trim(),
-            coverUrl = coverPathOrUrl,
-            audioUrl = audioPathOrUrl,
-            durationSeconds = 215,
-            playsCount = 0,
-            likesCount = 0,
+    ): Result<Song> = withContext(Dispatchers.IO) {
+        val user = currentUser.value
+            ?: return@withContext Result.failure(IllegalStateException("Artist authentication required before uploading music."))
+        val isAdmin = user.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(user.email)
+        val isAllowedCreator = user.isArtist || isAdmin
+        if (!isAllowedCreator) {
+            return@withContext Result.failure(IllegalStateException("Only registered artist or administrator accounts can upload music."))
+        }
+
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Song title is required."))
+        }
+        if (audioUriString.isBlank() || audioUriString.contains("audio.zestmedia.mw")) {
+            return@withContext Result.failure(IllegalArgumentException("Please select a real local audio file to upload."))
+        }
+        if (coverUriString.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Cover artwork is required."))
+        }
+
+        val stagingDir = File(context.filesDir, "upload_staging").apply { if (!exists()) mkdirs() }
+        val jobId = "job_${System.currentTimeMillis()}"
+        val songId = "s_upl_${System.currentTimeMillis()}"
+
+        // 1. Copy & validate audio file from content URI or file path
+        val stagedAudio = stageFileFromUri(
+            uriString = audioUriString,
+            destDir = stagingDir,
+            baseName = "${songId}_audio"
+        ).getOrElse { err ->
+            return@withContext Result.failure(err)
+        }
+
+        val audioFile = stagedAudio.first
+        val detectedAudioExt = AudioStorageValidator.resolveAudioExtension(stagedAudio.second)
+            ?: AudioStorageValidator.resolveAudioExtension(audioFile.name)
+            ?: return@withContext Result.failure(
+                IllegalArgumentException("Unsupported audio format. Supported formats: MP3, WAV, M4A, AAC, OGG, FLAC.")
+            )
+
+        val audioSize = audioFile.length()
+        if (audioSize <= 0L) {
+            audioFile.delete()
+            return@withContext Result.failure(IllegalArgumentException("Selected audio file is empty (0 bytes)."))
+        }
+        if (audioSize > AudioStorageValidator.MAX_AUDIO_SIZE_BYTES) {
+            audioFile.delete()
+            return@withContext Result.failure(IllegalArgumentException("Audio file exceeds the 100 MB limit (${AudioStorageValidator.formatBytes(audioSize)})."))
+        }
+
+        // Rename staged audio file with verified extension
+        val finalStagedAudio = File(stagingDir, "${songId}.$detectedAudioExt")
+        if (audioFile.absolutePath != finalStagedAudio.absolutePath) {
+            audioFile.copyTo(finalStagedAudio, overwrite = true)
+            audioFile.delete()
+        }
+
+        // 2. Compute SHA-256 content hash to prevent duplicate songs and allow safe retries
+        val contentHash = computeSha256(finalStagedAudio)
+        val existingSong = songDao.findSongByContentHash(user.id, contentHash)
+        if (existingSong != null) {
+            finalStagedAudio.delete()
+            return@withContext Result.failure(
+                IllegalStateException("Duplicate upload blocked: this exact audio file is already stored as '${existingSong.title}'.")
+            )
+        }
+
+        // Reuse existing failed job if identical track is re-submitted instead of creating duplicate IDs
+        val existingJob = uploadJobDao.findJobByHash(user.id, contentHash)?.toModel()
+        val effectiveJobId = existingJob?.id ?: jobId
+        val effectiveSongId = existingJob?.songId ?: songId
+
+        // 3. Stage & validate cover artwork
+        val stagedCover = stageFileFromUri(
+            uriString = coverUriString,
+            destDir = stagingDir,
+            baseName = "${effectiveSongId}_cover"
+        ).getOrElse { err ->
+            return@withContext Result.failure(IllegalArgumentException("Could not read cover artwork: ${err.message}"))
+        }
+        val coverExt = AudioStorageValidator.resolveArtworkExtension(stagedCover.second)
+        val finalStagedCover = File(stagingDir, "${effectiveSongId}_cover.$coverExt")
+        if (stagedCover.first.absolutePath != finalStagedCover.absolutePath) {
+            stagedCover.first.copyTo(finalStagedCover, overwrite = true)
+            stagedCover.first.delete()
+        }
+        if (finalStagedCover.length() > AudioStorageValidator.MAX_ARTWORK_SIZE_BYTES) {
+            return@withContext Result.failure(IllegalArgumentException("Cover artwork exceeds 10 MB limit."))
+        }
+
+        // 4. Extract real audio duration via MediaMetadataRetriever
+        val durationSecs = extractAudioDurationSeconds(finalStagedAudio)
+
+        // 5. Generate permanent storage object paths
+        val targetAudioBucket = if (isAdmin) {
+            AudioStorageValidator.BUCKET_MUSIC
+        } else {
+            AudioStorageValidator.BUCKET_PRIVATE_UPLOADS
+        }
+        val audioObjectPath = AudioStorageValidator.buildAudioObjectPath(user.id, effectiveSongId, detectedAudioExt)
+        val artworkObjectPath = AudioStorageValidator.buildArtworkObjectPath(user.id, effectiveSongId, coverExt)
+
+        val job = UploadJob(
+            id = effectiveJobId,
+            songId = effectiveSongId,
+            artistId = user.id,
+            artistName = user.fullName.ifBlank { user.username.ifBlank { "Independent Artist" } },
+            title = cleanTitle,
             genre = genre,
-            releaseYear = "2026",
-            approved = true,
-            lyrics = lyrics
+            releaseYear = releaseYear.trim().ifBlank { "2026" },
+            lyrics = lyrics?.trim()?.ifBlank { null },
+            stagedAudioPath = finalStagedAudio.absolutePath,
+            stagedArtworkPath = finalStagedCover.absolutePath,
+            audioBucket = targetAudioBucket,
+            audioObjectPath = audioObjectPath,
+            artworkBucket = AudioStorageValidator.BUCKET_ARTWORK,
+            artworkObjectPath = artworkObjectPath,
+            fileSizeBytes = audioSize,
+            artworkSizeBytes = finalStagedCover.length(),
+            audioFormat = detectedAudioExt,
+            durationSeconds = durationSecs,
+            contentHash = contentHash,
+            state = UploadJobState.VALIDATING,
+            progress = 0.08f,
+            retryCount = existingJob?.retryCount ?: 0
         )
-        songDao.insertSong(newSong)
-        newSong.toSong()
+
+        executeUploadJob(job)
+    }
+
+    suspend fun retryUploadJob(jobId: String): Result<Song> = withContext(Dispatchers.IO) {
+        val jobEntity = uploadJobDao.getJobById(jobId)
+            ?: return@withContext Result.failure(IllegalArgumentException("Upload job not found."))
+        val job = jobEntity.toModel().copy(
+            retryCount = jobEntity.retryCount + 1,
+            errorMessage = null,
+            state = UploadJobState.QUEUED,
+            progress = 0.05f,
+            updatedAt = System.currentTimeMillis()
+        )
+        executeUploadJob(job)
+    }
+
+    private suspend fun updateUploadJobProgress(job: UploadJob) {
+        val updated = job.copy(updatedAt = System.currentTimeMillis())
+        _activeUploadJob.value = updated
+        uploadJobDao.upsertJob(UploadJobEntity.fromModel(updated))
+    }
+
+    private suspend fun executeUploadJob(initialJob: UploadJob): Result<Song> {
+        var currentJob = initialJob
+        val token = currentUser.value?.authToken
+        val isAdmin = currentUser.value?.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(currentUser.value?.email)
+
+        try {
+            updateUploadJobProgress(currentJob)
+
+            val audioFile = File(currentJob.stagedAudioPath)
+            val coverFile = currentJob.stagedArtworkPath?.let { File(it) }
+            if (!audioFile.exists() || audioFile.length() <= 0L) {
+                throw IllegalStateException("Staged audio file is no longer available on device. Please select the file again.")
+            }
+
+            if (!SupabaseConfig.isConfigured) {
+                throw IllegalStateException("Supabase storage is not configured with an Anon Key yet. Your upload is staged locally — configure Supabase Live in Admin Console, then tap Retry.")
+            }
+
+            // Step A: Upload Artwork to 'artwork' bucket and verify
+            if (coverFile != null && coverFile.exists() && coverFile.length() > 0L) {
+                currentJob = currentJob.copy(state = UploadJobState.UPLOADING_ARTWORK, progress = 0.12f)
+                updateUploadJobProgress(currentJob)
+
+                val artMime = "image/${AudioStorageValidator.resolveArtworkExtension(coverFile.name).let { if (it == "jpg") "jpeg" else it }}"
+                val artUpload = storageClient.uploadFile(
+                    bucket = currentJob.artworkBucket,
+                    objectPath = currentJob.artworkObjectPath,
+                    file = coverFile,
+                    contentType = artMime,
+                    authToken = token,
+                    upsert = true,
+                    onProgress = { pct ->
+                        _activeUploadJob.value = currentJob.copy(progress = 0.12f + (pct * 0.16f))
+                    }
+                )
+                if (artUpload.isFailure) {
+                    throw (artUpload.exceptionOrNull() ?: IllegalStateException("Artwork upload failed."))
+                }
+
+                storageClient.verifyObjectExists(currentJob.artworkBucket, currentJob.artworkObjectPath, token)
+                    .getOrElse { err -> throw IllegalStateException("Artwork verification failed: ${err.message}") }
+            }
+
+            // Step B: Upload Original Audio File to Supabase Storage ('private-uploads' or 'music')
+            currentJob = currentJob.copy(state = UploadJobState.UPLOADING_AUDIO, progress = 0.30f)
+            updateUploadJobProgress(currentJob)
+
+            val audioMime = AudioStorageValidator.audioMimeTypeForExtension(currentJob.audioFormat)
+            var lastEmittedPct = 0
+            val audioUpload = storageClient.uploadFile(
+                bucket = currentJob.audioBucket,
+                objectPath = currentJob.audioObjectPath,
+                file = audioFile,
+                contentType = audioMime,
+                authToken = token,
+                upsert = true,
+                onProgress = { pct ->
+                    val scaled = 0.30f + (pct * 0.56f)
+                    val intPct = (pct * 100).toInt()
+                    if (intPct >= lastEmittedPct + 4 || intPct >= 99) {
+                        lastEmittedPct = intPct
+                        _activeUploadJob.value = currentJob.copy(progress = scaled)
+                    }
+                }
+            )
+            if (audioUpload.isFailure) {
+                throw (audioUpload.exceptionOrNull() ?: IllegalStateException("Audio file upload failed."))
+            }
+
+            // Step C: Verify that the uploaded audio object actually exists in storage
+            currentJob = currentJob.copy(state = UploadJobState.VERIFYING, progress = 0.90f)
+            updateUploadJobProgress(currentJob)
+
+            storageClient.verifyObjectExists(currentJob.audioBucket, currentJob.audioObjectPath, token)
+                .getOrElse { err ->
+                    throw IllegalStateException("Cloud verification failed — song cannot be marked uploaded until object exists: ${err.message}")
+                }
+
+            // Step D: Save song metadata + permanent storage paths in DB
+            currentJob = currentJob.copy(state = UploadJobState.SAVING_METADATA, progress = 0.95f)
+            updateUploadJobProgress(currentJob)
+
+            val cloudAudioUrl = if (currentJob.audioBucket == AudioStorageValidator.BUCKET_MUSIC) {
+                storageClient.getPublicUrl(currentJob.audioBucket, currentJob.audioObjectPath)
+            } else {
+                "${SupabaseConfig.supabaseUrl.trimEnd('/')}/storage/v1/object/authenticated/${currentJob.audioBucket}/${currentJob.audioObjectPath}"
+            }
+            val cloudCoverUrl = if (currentJob.artworkObjectPath.isNotBlank()) {
+                storageClient.getPublicUrl(currentJob.artworkBucket, currentJob.artworkObjectPath)
+            } else null
+
+            val song = Song(
+                id = currentJob.songId,
+                title = currentJob.title,
+                artistId = currentJob.artistId,
+                artistName = currentJob.artistName,
+                coverUrl = cloudCoverUrl,
+                audioUrl = cloudAudioUrl,
+                durationSeconds = currentJob.durationSeconds.coerceAtLeast(1),
+                playsCount = 0L,
+                likesCount = 0,
+                genre = currentJob.genre,
+                releaseYear = currentJob.releaseYear,
+                approved = isAdmin,
+                lyrics = currentJob.lyrics,
+                audioBucket = currentJob.audioBucket,
+                audioObjectPath = currentJob.audioObjectPath,
+                artworkBucket = currentJob.artworkBucket,
+                artworkObjectPath = currentJob.artworkObjectPath,
+                fileSizeBytes = currentJob.fileSizeBytes,
+                artworkSizeBytes = currentJob.artworkSizeBytes,
+                audioFormat = currentJob.audioFormat,
+                uploadDate = System.currentTimeMillis(),
+                approvalStatus = if (isAdmin) ApprovalStatus.APPROVED else ApprovalStatus.PENDING,
+                publicationStatus = if (isAdmin) PublicationStatus.PUBLISHED else PublicationStatus.UNPUBLISHED,
+                contentHash = currentJob.contentHash
+            )
+
+            storageClient.upsertSongRecord(song, token).getOrElse { err ->
+                throw IllegalStateException("Uploaded file verified, but saving database metadata failed: ${err.message}")
+            }
+
+            songDao.insertSong(SongEntity.fromSong(song))
+
+            // Mark upload job completed ONLY after verification & DB save succeeded
+            currentJob = currentJob.copy(
+                state = UploadJobState.COMPLETED,
+                progress = 1.0f,
+                errorMessage = null
+            )
+            updateUploadJobProgress(currentJob)
+            storageClient.upsertUploadJobRecord(currentJob, token)
+
+            // Safe cleanup of temporary staged copies now that cloud storage is verified
+            if (audioFile.exists()) audioFile.delete()
+            if (coverFile != null && coverFile.exists()) coverFile.delete()
+
+            return Result.success(song)
+        } catch (e: Exception) {
+            val failedJob = currentJob.copy(
+                state = UploadJobState.FAILED,
+                errorMessage = e.message ?: "Upload interrupted.",
+                updatedAt = System.currentTimeMillis()
+            )
+            _activeUploadJob.value = failedJob
+            uploadJobDao.upsertJob(UploadJobEntity.fromModel(failedJob))
+            storageClient.upsertUploadJobRecord(failedJob, token)
+            return Result.failure(e)
+        }
+    }
+
+    suspend fun approveAndPublishSong(songId: String): Result<Song> = withContext(Dispatchers.IO) {
+        val entity = songDao.getSongById(songId)
+            ?: return@withContext Result.failure(IllegalArgumentException("Song not found: $songId"))
+        val token = currentUser.value?.authToken
+        var targetBucket = AudioStorageValidator.BUCKET_MUSIC
+        var targetUrl = entity.audioUrl
+
+        if (entity.audioObjectPath.isNotBlank()) {
+            if (entity.audioBucket == AudioStorageValidator.BUCKET_PRIVATE_UPLOADS) {
+                val moved = storageClient.moveObject(
+                    sourceBucket = AudioStorageValidator.BUCKET_PRIVATE_UPLOADS,
+                    sourcePath = entity.audioObjectPath,
+                    destinationBucket = AudioStorageValidator.BUCKET_MUSIC,
+                    destinationPath = entity.audioObjectPath,
+                    authToken = token
+                )
+                if (moved.isFailure) {
+                    return@withContext Result.failure(
+                        moved.exceptionOrNull() ?: IllegalStateException("Failed to move audio to published 'music' bucket.")
+                    )
+                }
+            }
+            targetUrl = storageClient.getPublicUrl(targetBucket, entity.audioObjectPath)
+        } else {
+            targetBucket = AudioStorageValidator.BUCKET_MUSIC
+        }
+
+        val updatedSong = entity.toSong().copy(
+            audioBucket = targetBucket,
+            audioUrl = targetUrl,
+            approvalStatus = ApprovalStatus.APPROVED,
+            publicationStatus = PublicationStatus.PUBLISHED,
+            approved = true
+        )
+
+        if (SupabaseConfig.isConfigured && updatedSong.audioObjectPath.isNotBlank()) {
+            storageClient.upsertSongRecord(updatedSong, token)
+        }
+
+        songDao.updateApprovalAndStorage(
+            songId = songId,
+            audioBucket = targetBucket,
+            audioObjectPath = updatedSong.audioObjectPath,
+            audioUrl = targetUrl,
+            approvalStatus = ApprovalStatus.APPROVED.name,
+            publicationStatus = PublicationStatus.PUBLISHED.name,
+            approved = true
+        )
+
+        artistMessageDao.insertMessage(
+            ArtistMessageEntity(
+                id = "msg_pub_${System.currentTimeMillis()}",
+                artistId = updatedSong.artistId,
+                artistName = updatedSong.artistName,
+                title = "Track Published: '${updatedSong.title}'",
+                content = "Your track '${updatedSong.title}' has been approved by the Master Administrator and moved to the public streaming catalog.",
+                category = MessageCategory.MILESTONE.name,
+                metricHighlight = "Live in Music Bucket",
+                sentByAdmin = true
+            )
+        )
+
+        Result.success(updatedSong)
+    }
+
+    suspend fun rejectSong(songId: String, reason: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val entity = songDao.getSongById(songId)
+            ?: return@withContext Result.failure(IllegalArgumentException("Song not found: $songId"))
+        val token = currentUser.value?.authToken
+        val updatedSong = entity.toSong().copy(
+            approvalStatus = ApprovalStatus.REJECTED,
+            publicationStatus = PublicationStatus.UNPUBLISHED,
+            approved = false
+        )
+        if (SupabaseConfig.isConfigured && updatedSong.audioObjectPath.isNotBlank()) {
+            storageClient.upsertSongRecord(updatedSong, token)
+        }
+        songDao.updateApprovalAndStorage(
+            songId = songId,
+            audioBucket = entity.audioBucket,
+            audioObjectPath = entity.audioObjectPath,
+            audioUrl = entity.audioUrl,
+            approvalStatus = ApprovalStatus.REJECTED.name,
+            publicationStatus = PublicationStatus.UNPUBLISHED.name,
+            approved = false
+        )
+        artistMessageDao.insertMessage(
+            ArtistMessageEntity(
+                id = "msg_rej_${System.currentTimeMillis()}",
+                artistId = updatedSong.artistId,
+                artistName = updatedSong.artistName,
+                title = "Track Submission Update: '${updatedSong.title}'",
+                content = "Your track '${updatedSong.title}' was not published: ${reason.ifBlank { "Requires audio/metadata review." }}",
+                category = MessageCategory.ADVISORY.name,
+                metricHighlight = "Rejected",
+                sentByAdmin = true
+            )
+        )
+        Result.success(Unit)
+    }
+
+    suspend fun uploadProfileImage(
+        userId: String,
+        kind: String, // "avatar" or "cover"
+        uriString: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val mediaDir = File(context.filesDir, "profile_media").apply { if (!exists()) mkdirs() }
+        val staged = stageFileFromUri(uriString, mediaDir, "${userId}_${kind}_${System.currentTimeMillis()}")
+            .getOrElse { return@withContext Result.failure(it) }
+        val ext = AudioStorageValidator.resolveArtworkExtension(staged.second)
+        val permanentLocal = File(mediaDir, "${userId}_${kind}.$ext")
+        if (staged.first.absolutePath != permanentLocal.absolutePath) {
+            staged.first.copyTo(permanentLocal, overwrite = true)
+            staged.first.delete()
+        }
+
+        if (SupabaseConfig.isConfigured) {
+            val token = currentUser.value?.authToken
+            val objPath = AudioStorageValidator.buildProfileImageObjectPath(userId, kind, System.currentTimeMillis(), ext)
+            val mime = "image/${if (ext == "jpg") "jpeg" else ext}"
+            val up = storageClient.uploadFile(
+                bucket = AudioStorageValidator.BUCKET_ARTIST_PROFILES,
+                objectPath = objPath,
+                file = permanentLocal,
+                contentType = mime,
+                authToken = token,
+                upsert = true
+            )
+            if (up.isSuccess) {
+                val verified = storageClient.verifyObjectExists(AudioStorageValidator.BUCKET_ARTIST_PROFILES, objPath, token)
+                if (verified.isSuccess) {
+                    return@withContext Result.success(
+                        storageClient.getPublicUrl(AudioStorageValidator.BUCKET_ARTIST_PROFILES, objPath)
+                    )
+                }
+            }
+        }
+
+        // Permanent internal file path fallback when Supabase isn't configured yet (never ephemeral content:// URI)
+        Result.success(permanentLocal.absolutePath)
+    }
+
+    suspend fun computeStorageDashboardSummary(): StorageDashboardSummary = withContext(Dispatchers.IO) {
+        val token = currentUser.value?.authToken
+        val allSongs = songDao.getAllSongsList().map { it.toSong() }
+        val allArtists = artistDao.getAllArtists().firstOrNull()?.map { it.toArtist() } ?: emptyList()
+        val allJobs = uploadJobDao.getAllJobsList().map { it.toModel() }
+
+        val bucketStatuses = storageClient.auditBuckets(token)
+        val remoteObjects = mutableListOf<StorageObjectRecord>()
+        if (SupabaseConfig.isConfigured) {
+            listOf(
+                AudioStorageValidator.BUCKET_MUSIC,
+                AudioStorageValidator.BUCKET_ARTWORK,
+                AudioStorageValidator.BUCKET_ARTIST_PROFILES,
+                AudioStorageValidator.BUCKET_PRIVATE_UPLOADS
+            ).forEach { bucket ->
+                storageClient.listBucketObjects(bucket, "", token).getOrNull()?.let { objs ->
+                    remoteObjects.addAll(objs)
+                }
+            }
+        }
+
+        val referencedKeys = buildReferencedStorageKeys(allSongs, allJobs, allArtists)
+        val orphans = AudioStorageValidator.filterSafeOrphans(remoteObjects, referencedKeys)
+
+        val audioBytes = if (SupabaseConfig.isConfigured && remoteObjects.isNotEmpty()) {
+            remoteObjects.filter { it.bucket == AudioStorageValidator.BUCKET_MUSIC || it.bucket == AudioStorageValidator.BUCKET_PRIVATE_UPLOADS }.sumOf { it.sizeBytes }
+        } else {
+            allSongs.sumOf { it.fileSizeBytes }
+        }
+
+        val artworkBytes = if (SupabaseConfig.isConfigured && remoteObjects.isNotEmpty()) {
+            remoteObjects.filter { it.bucket == AudioStorageValidator.BUCKET_ARTWORK }.sumOf { it.sizeBytes }
+        } else {
+            allSongs.sumOf { it.artworkSizeBytes }
+        }
+
+        val profileBytes = if (SupabaseConfig.isConfigured && remoteObjects.isNotEmpty()) {
+            remoteObjects.filter { it.bucket == AudioStorageValidator.BUCKET_ARTIST_PROFILES }.sumOf { it.sizeBytes }
+        } else 0L
+
+        val totalUsedBytes = audioBytes + artworkBytes + profileBytes
+        val quotaBytes = 1024L * 1024L * 1024L // 1 GB Free Tier baseline
+        val costUsd = AudioStorageValidator.calculateMonthlyCostUsd(totalUsedBytes, quotaBytes)
+        val costMwk = costUsd * 1750.0
+
+        val artistUsages = allSongs.groupBy { it.artistId }.map { (aid, artistSongs) ->
+            val name = artistSongs.firstOrNull()?.artistName
+                ?: allArtists.firstOrNull { it.id == aid }?.artistName
+                ?: aid
+            ArtistStorageUsage(
+                artistId = aid,
+                artistName = name,
+                songCount = artistSongs.size,
+                audioBytes = artistSongs.sumOf { it.fileSizeBytes },
+                artworkBytes = artistSongs.sumOf { it.artworkSizeBytes },
+                pendingApprovalCount = artistSongs.count { it.approvalStatus == ApprovalStatus.PENDING }
+            )
+        }.sortedByDescending { it.totalBytes }
+
+        StorageDashboardSummary(
+            totalStorageUsedBytes = totalUsedBytes,
+            quotaBytes = quotaBytes,
+            totalUploadedSongs = allSongs.size,
+            publishedSongsCount = allSongs.count { it.isPublished },
+            pendingApprovalCount = allSongs.count { it.approvalStatus == ApprovalStatus.PENDING },
+            totalAudioStorageBytes = audioBytes,
+            totalArtworkStorageBytes = artworkBytes,
+            totalProfileMediaBytes = profileBytes,
+            failedUploadsCount = allJobs.count { it.state == UploadJobState.FAILED },
+            orphanedFiles = orphans,
+            bucketStatuses = bucketStatuses,
+            artistUsages = artistUsages,
+            estimatedMonthlyCostUsd = costUsd,
+            estimatedMonthlyCostMwk = costMwk,
+            isRemoteSynced = SupabaseConfig.isConfigured && bucketStatuses.any { it.existsRemotely },
+            lastAuditedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun cleanupOrphanedStorageFiles(orphans: List<StorageObjectRecord>): Result<Int> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured) {
+            return@withContext Result.failure(IllegalStateException("Supabase is not configured."))
+        }
+        val allSongs = songDao.getAllSongsList().map { it.toSong() }
+        val allArtists = artistDao.getAllArtists().firstOrNull()?.map { it.toArtist() } ?: emptyList()
+        val allJobs = uploadJobDao.getAllJobsList().map { it.toModel() }
+        val referencedKeys = buildReferencedStorageKeys(allSongs, allJobs, allArtists)
+
+        // Strictly re-verify none of the targets are referenced by existing songs, retryable jobs, or profiles
+        val safeOrphans = AudioStorageValidator.filterSafeOrphans(orphans, referencedKeys)
+        if (safeOrphans.isEmpty()) {
+            return@withContext Result.success(0)
+        }
+
+        var deletedTotal = 0
+        val token = currentUser.value?.authToken
+        safeOrphans.groupBy { it.bucket }.forEach { (bucket, items) ->
+            val paths = items.map { it.objectPath }
+            val res = storageClient.deleteObjects(bucket, paths, token)
+            if (res.isSuccess) {
+                deletedTotal += res.getOrDefault(0)
+            }
+        }
+        Result.success(deletedTotal)
+    }
+
+    private fun buildReferencedStorageKeys(
+        songs: List<Song>,
+        jobs: List<UploadJob>,
+        artists: List<Artist>
+    ): Set<String> {
+        val keys = mutableSetOf<String>()
+        songs.forEach { s ->
+            if (s.audioObjectPath.isNotBlank()) keys.add("${s.audioBucket}/${s.audioObjectPath}")
+            if (s.artworkObjectPath.isNotBlank()) keys.add("${s.artworkBucket}/${s.artworkObjectPath}")
+        }
+        jobs.forEach { j ->
+            if (j.audioObjectPath.isNotBlank()) keys.add("${j.audioBucket}/${j.audioObjectPath}")
+            if (j.artworkObjectPath.isNotBlank()) keys.add("${j.artworkBucket}/${j.artworkObjectPath}")
+        }
+        val marker = "/storage/v1/object/public/"
+        artists.forEach { a ->
+            a.avatarUrl?.substringAfter(marker, "")?.takeIf { it.isNotBlank() }?.let { keys.add(it) }
+            a.bannerUrl?.substringAfter(marker, "")?.takeIf { it.isNotBlank() }?.let { keys.add(it) }
+        }
+        currentUser.value?.let { u ->
+            u.avatarUrl?.substringAfter(marker, "")?.takeIf { it.isNotBlank() }?.let { keys.add(it) }
+            u.coverUrl?.substringAfter(marker, "")?.takeIf { it.isNotBlank() }?.let { keys.add(it) }
+        }
+        return keys
+    }
+
+    private fun stageFileFromUri(uriString: String, destDir: File, baseName: String): Result<Pair<File, String>> {
+        return try {
+            if (uriString.startsWith("/") || uriString.startsWith("file://")) {
+                val src = File(uriString.removePrefix("file://"))
+                if (!src.exists() || src.length() <= 0L) {
+                    return Result.failure(IllegalArgumentException("Source file does not exist or is empty."))
+                }
+                val dst = File(destDir, "${baseName}_${src.name}")
+                if (src.absolutePath != dst.absolutePath) {
+                    src.copyTo(dst, overwrite = true)
+                }
+                return Result.success(dst to src.name)
+            }
+
+            val uri = Uri.parse(uriString)
+            val cr = context.contentResolver
+            val mime = cr.getType(uri).orEmpty()
+            var displayName = ""
+            cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) displayName = cursor.getString(idx).orEmpty()
+                }
+            }
+            val hint = displayName.ifBlank { mime }.ifBlank { uri.lastPathSegment.orEmpty() }
+            val dst = File(destDir, baseName)
+            cr.openInputStream(uri)?.use { input ->
+                dst.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return Result.failure(IllegalArgumentException("Unable to open selected file stream."))
+
+            if (!dst.exists() || dst.length() <= 0L) {
+                dst.delete()
+                return Result.failure(IllegalArgumentException("Selected file could not be read or was empty."))
+            }
+            Result.success(dst to hint)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun computeSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(16 * 1024)
+        FileInputStream(file).use { input ->
+            var read: Int
+            while (input.read(buffer).also { read = it } != -1) {
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun extractAudioDurationSeconds(file: File): Int {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            (ms / 1000L).toInt().coerceAtLeast(1)
+        } catch (_: Exception) {
+            0
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     fun updateLocalUser(updated: User) {
@@ -754,7 +1521,7 @@ class ZestMediaRepository(
                 id = "ad_03",
                 title = "Zest Media Creator Pro",
                 advertiserName = "Zest Media Malawi",
-                description = "Get paid, get verified & reach more listeners with Zest Media Pro 🚀. Apply for official verification tick.",
+                description = "Get paid, get verified & reach more listeners with Zest Media Pro. Apply for official verification tick.",
                 ctaText = "Upgrade Pro",
                 ctaUrl = "https://zestmedia.mw/pro",
                 bannerImageUrl = "",
@@ -1745,7 +2512,7 @@ class ZestMediaRepository(
                 id = "msg_mon_appr_" + System.currentTimeMillis(),
                 artistId = app.artistId,
                 artistName = app.artistName,
-                title = "Monetization Approved 🎉",
+                title = "Monetization Approved",
                 content = "Congratulations ${app.artistName}! Your monetization application is approved. You now earn verified stream royalties in MWK disbursed via ${app.mobileMoneyProvider}.",
                 category = MessageCategory.MILESTONE.name,
                 metricHighlight = "Monetized",

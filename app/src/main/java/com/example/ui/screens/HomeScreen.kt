@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +24,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,7 +44,6 @@ fun HomeScreen(
     val songs by viewModel.approvedSongs.collectAsState()
     val artists by viewModel.artists.collectAsState()
     val newsArticles by viewModel.newsArticles.collectAsState()
-    val isDark by viewModel.isDarkTheme.collectAsState()
     val likedSongIds by viewModel.likedSongIds.collectAsState()
     val followedArtistIds by viewModel.followedArtistIds.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
@@ -55,32 +54,40 @@ fun HomeScreen(
     val selectedCategory by viewModel.selectedCategory.collectAsState()
     val activeAds by viewModel.activeAds.collectAsState()
 
+    var quickSearchQuery by remember { mutableStateOf("") }
     var showAddHomePostDialog by remember { mutableStateOf(false) }
     var selectedArticleForReading by remember { mutableStateOf<NewsArticle?>(null) }
     var selectedSongForMenu by remember { mutableStateOf<Song?>(null) }
     var showGiftRewardDialog by remember { mutableStateOf(false) }
 
-    // Categories matching Audiomack Discover navigation
     val categories = remember {
-        listOf("All", "Afro-Pop", "Hip-Hop", "Amapiano", "Dancehall", "Reggae", "Gospel", "Acoustic")
+        listOf("All", "Afro-Pop", "Hip-Hop", "Amapiano", "Gospel", "Dancehall", "Reggae", "Traditional", "Acoustic")
     }
 
-    // Filter songs by selected category
-    val filteredSongs = remember(songs, selectedCategory) {
-        if (selectedCategory == "All") songs
-        else songs.filter { it.genre.equals(selectedCategory, ignoreCase = true) || it.tags.any { tag -> tag.contains(selectedCategory, ignoreCase = true) } }
+    val filteredSongs = remember(songs, selectedCategory, quickSearchQuery) {
+        val q = quickSearchQuery.trim()
+        songs.filter { song ->
+            val matchesCategory = selectedCategory == "All" ||
+                song.genre.equals(selectedCategory, ignoreCase = true) ||
+                song.tags.any { tag -> tag.contains(selectedCategory, ignoreCase = true) }
+            val matchesQuery = q.isEmpty() ||
+                song.title.contains(q, ignoreCase = true) ||
+                song.artistName.contains(q, ignoreCase = true) ||
+                song.genre.contains(q, ignoreCase = true)
+            matchesCategory && matchesQuery
+        }
     }
 
-    val top10Hits = remember(songs) {
-        songs.sortedByDescending { it.playsCount }.take(10)
+    val trendingSongs = remember(filteredSongs) {
+        filteredSongs.sortedByDescending { it.playsCount }.take(10)
     }
 
-    val findSomethingNewSongs = remember(songs) {
-        songs.shuffled().take(4)
+    val recommendedSongs = remember(filteredSongs) {
+        filteredSongs.sortedByDescending { it.likesCount }.take(6)
     }
 
-    val newReleases = remember(songs) {
-        songs.sortedByDescending { it.createdAt }.take(8)
+    val newReleases = remember(filteredSongs) {
+        filteredSongs.sortedByDescending { it.createdAt }.take(10)
     }
 
     val discoverAdCampaign = remember(activeAds) {
@@ -95,111 +102,162 @@ fun HomeScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
+            .background(ZestBlack)
             .statusBarsPadding()
             .testTag("home_screen"),
-        contentPadding = PaddingValues(bottom = 120.dp)
+        contentPadding = PaddingValues(bottom = 140.dp)
     ) {
         // ====================================================================
-        // 1. TOP HEADER (AUDIOMACK-STYLE WITH ZEST BRANDING)
-        // Waveform Logo + "Get Plus +" Pill + Action Icons (Gift, Upload, Bell, Settings)
+        // 1. SPOTIFY/AUDIOMACK DARK HEADER WITH OFFICIAL ZEST MEDIA BRANDING
         // ====================================================================
         item {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Left: Zest Waveform Logo + Get Plus+ Pill
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Stylized Audiomack-like Audio Waveform Brand Icon
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = "Zest Media",
-                        tint = ZestOrange,
-                        modifier = Modifier.size(28.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(ZestBlueDeep.copy(alpha = 0.65f), ZestBlack)
+                        )
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ZestHeaderBrandLockup(subtitle = "MALAWI")
 
-                    // "Get Plus +" Pill Button
-                    Surface(
-                        color = Color(0xFF1E293B),
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, ZestOrange.copy(alpha = 0.5f)),
-                        modifier = Modifier.clickable {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val isArtistOrAdmin = currentUser?.isArtist == true || isOwner
+                            if (isArtistOrAdmin) {
+                                IconButton(
+                                    onClick = { viewModel.navigateTo(Screen.UploadMusic) },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Upload,
+                                        contentDescription = "Upload Music",
+                                        tint = ZestWhite,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+
                             if (isOwner) {
-                                viewModel.navigateTo(Screen.PlatformRevenue)
-                            } else {
-                                viewModel.navigateTo(Screen.CreatorEarnings())
+                                IconButton(
+                                    onClick = { viewModel.navigateTo(Screen.AdminDashboard) },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AdminPanelSettings,
+                                        contentDescription = "Admin Dashboard",
+                                        tint = ZestCyan,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = { showGiftRewardDialog = true },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CardGiftcard,
+                                    contentDescription = "Rewards",
+                                    tint = ZestTextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { viewModel.navigateTo(Screen.Settings) },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Settings",
+                                    tint = ZestTextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { viewModel.navigateTo(Screen.Profile) },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                ArtistAvatar(
+                                    name = currentUser?.fullName ?: "Z",
+                                    avatarUrl = currentUser?.avatarUrl,
+                                    size = 30.dp,
+                                    borderColor = ZestBluePrimary
+                                )
                             }
                         }
+                    }
+
+                    // Discover Search Bar
+                    Surface(
+                        color = ZestCharcoalCard,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.8.dp, ZestBorderSubtle),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("discover_search_bar")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = if (isOwner) "Admin Revenue ★" else "Get Plus +",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                // Right Action Icons (Gift, Upload, Notifications, Settings)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Gift Icon with notification dot
-                    Box(modifier = Modifier.padding(end = 4.dp)) {
-                        IconButton(onClick = { showGiftRewardDialog = true }) {
-                            Icon(
-                                imageVector = Icons.Default.CardGiftcard,
-                                contentDescription = "Daily Reward",
-                                tint = ZestAmber,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Surface(
-                            color = ZestOrange,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .size(8.dp)
-                                .align(Alignment.TopEnd)
-                        ) {}
-                    }
-
-                    // Upload Music Icon (Artist/Admin)
-                    val isArtistOrAdmin = currentUser?.isArtist == true || isOwner
-                    if (isArtistOrAdmin) {
-                        IconButton(onClick = { viewModel.navigateTo(Screen.UploadMusic) }) {
-                            Icon(
-                                imageVector = Icons.Default.Upload,
-                                contentDescription = "Upload Music",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-
-                    // Notification Bell
-                    IconButton(onClick = { viewModel.showToast("No new notifications") }) {
-                        Icon(
-                            imageVector = Icons.Default.Notifications,
-                            contentDescription = "Notifications",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    // Settings Gear Icon
-                    IconButton(onClick = { viewModel.navigateTo(Screen.Settings) }) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
+                        OutlinedTextField(
+                            value = quickSearchQuery,
+                            onValueChange = { quickSearchQuery = it },
+                            placeholder = {
+                                Text(
+                                    text = "Search songs, artists, albums, or genres",
+                                    color = ZestTextSecondary,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Search",
+                                    tint = ZestBluePrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                if (quickSearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { quickSearchQuery = "" }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Clear Search",
+                                            tint = ZestTextSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    IconButton(onClick = { viewModel.navigateTo(Screen.Search) }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Tune,
+                                            contentDescription = "Advanced Search",
+                                            tint = ZestTextSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ZestBluePrimary,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedTextColor = ZestWhite,
+                                unfocusedTextColor = ZestWhite
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -207,17 +265,52 @@ fun HomeScreen(
         }
 
         // ====================================================================
-        // 2. DISMISSIBLE TOP PROMO BANNER (MATCHING SCREENSHOT)
-        // "★ Get paid, get verified & reach more listeners with Zest Media Pro 🚀  [X]"
+        // 2. MUSIC GENRES HORIZONTAL PILLS
+        // ====================================================================
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(categories) { category ->
+                    val isSelected = category.equals(selectedCategory, ignoreCase = true)
+                    Surface(
+                        color = if (isSelected) ZestBluePrimary else ZestCharcoalCard,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(
+                            width = 0.8.dp,
+                            color = if (isSelected) ZestBluePrimary else ZestBorderSubtle
+                        ),
+                        modifier = Modifier.clickable { viewModel.selectCategory(category) }
+                    ) {
+                        Text(
+                            text = category,
+                            color = if (isSelected) ZestWhite else ZestTextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // ====================================================================
+        // 3. SUBTLE DISMISSIBLE CREATOR PRO BANNER (NO EMOJIS)
         // ====================================================================
         if (!isBannerDismissed) {
             item {
-                Card(
+                Surface(
                     shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                    color = ZestCharcoalCard,
+                    border = BorderStroke(0.8.dp, ZestBluePrimary.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clickable {
+                            if (isOwner) viewModel.navigateTo(Screen.PlatformRevenue)
+                            else viewModel.navigateTo(Screen.CreatorEarnings())
+                        }
                 ) {
                     Row(
                         modifier = Modifier
@@ -231,15 +324,15 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Star,
+                                imageVector = Icons.Default.Verified,
                                 contentDescription = null,
-                                tint = ZestAmber,
-                                modifier = Modifier.size(20.dp)
+                                tint = ZestBluePrimary,
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Get paid, get verified & reach more listeners with Zest Media Pro 🚀",
-                                color = Color.White,
+                                text = "Get paid, get verified & grow your listeners on Zest Media Pro",
+                                color = ZestWhite,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 2,
@@ -249,12 +342,12 @@ fun HomeScreen(
 
                         IconButton(
                             onClick = { viewModel.dismissPromoBanner() },
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Dismiss",
-                                tint = Color.LightGray,
+                                tint = ZestTextSecondary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -264,236 +357,111 @@ fun HomeScreen(
         }
 
         // ====================================================================
-        // 3. HORIZONTAL CATEGORY PILL CHIPS
-        // All, Afro-Pop, Hip-Hop, Amapiano, Dancehall, Reggae, Gospel...
+        // 4. TRENDING SONGS & ALBUMS (HORIZONTAL SCROLLING CARDS)
         // ====================================================================
         item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(categories) { category ->
-                    val isSelected = category.equals(selectedCategory, ignoreCase = true)
-                    Surface(
-                        color = if (isSelected) ZestOrange else Color(0xFF1E293B),
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isSelected) ZestOrange else Color(0xFF334155)
-                        ),
-                        modifier = Modifier.clickable { viewModel.selectCategory(category) }
+            Column(modifier = Modifier.padding(top = 10.dp, bottom = 6.dp)) {
+                SectionHeaderRow(
+                    title = "Trending Songs & Albums",
+                    actionText = "Charts",
+                    onActionClick = { viewModel.navigateTo(Screen.Charts) }
+                )
+
+                if (trendingSongs.isEmpty()) {
+                    Text(
+                        text = "No matching tracks found.",
+                        color = ZestTextSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = category,
-                            color = if (isSelected) Color.White else Color.LightGray,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
+                        items(trendingSongs, key = { "trend_${it.id}" }) { song ->
+                            HorizontalMusicCard(
+                                song = song,
+                                isPlayingCurrent = currentSong?.id == song.id && isPlaying,
+                                onPlay = { viewModel.playSong(song, trendingSongs) },
+                                onMenuClick = { selectedSongForMenu = song }
+                            )
+                        }
                     }
                 }
             }
         }
 
         // ====================================================================
-        // 4. FIND SOMETHING NEW (AUDIOMACK CAROUSEL SECTION)
-        // Matching Screenshot: 4 horizontal items with cover, title, artist, 3 dots
+        // 5. RECOMMENDED MUSIC (SPOTIFY-STYLE CLEAN ROWS)
         // ====================================================================
         item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF131B2E)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    // Header with arrow
+            Column(modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)) {
+                SectionHeaderRow(
+                    title = "Recommended Music",
+                    actionText = "Explore",
+                    onActionClick = { viewModel.navigateTo(Screen.Search) }
+                )
+
+                recommendedSongs.take(4).forEach { song ->
+                    val isCurrent = currentSong?.id == song.id
+                    val isLiked = likedSongIds.contains(song.id) || song.isLiked
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { viewModel.navigateTo(Screen.Search) },
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .clickable { viewModel.playSong(song, recommendedSongs) }
+                            .background(if (isCurrent) ZestCharcoalCard else Color.Transparent)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "FIND SOMETHING NEW",
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp,
-                            letterSpacing = 0.5.sp
+                        CoverArtwork(
+                            title = song.title,
+                            coverUrl = song.coverUrl,
+                            size = 52.dp,
+                            cornerRadius = 6.dp
                         )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = "Explore",
-                            tint = Color.LightGray,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // 4 Discovery Tracks
-                    findSomethingNewSongs.forEach { song ->
-                        val isCurrentPlaying = currentSong?.id == song.id
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp)
-                                .clickable { viewModel.playSong(song) },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CoverArtwork(
-                                title = song.title,
-                                coverUrl = song.coverUrl,
-                                size = 48.dp,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = song.title,
+                                color = if (isCurrent) ZestCyan else ZestWhite,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-
-                            Spacer(modifier = Modifier.width(12.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = song.title,
-                                    color = if (isCurrentPlaying) ZestCyan else Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = song.artistName,
-                                    color = Color.LightGray,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            IconButton(onClick = { selectedSongForMenu = song }) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "Options",
-                                    tint = Color.LightGray,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Carousel Dots (Matching Screenshot)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Surface(
-                            color = ZestOrange,
-                            shape = CircleShape,
-                            modifier = Modifier.size(6.dp)
-                        ) {}
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            color = Color(0xFF475569),
-                            shape = CircleShape,
-                            modifier = Modifier.size(6.dp)
-                        ) {}
-                    }
-                }
-            }
-        }
-
-        // ====================================================================
-        // 5. SPONSORED PROMOTIONAL BANNER (CLEAN ADVERTISING SYSTEM)
-        // Matching Screenshot (like MEXC / TNM / Airtel banner)
-        // ====================================================================
-        item {
-            discoverAdCampaign?.let { ad ->
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-                    border = BorderStroke(1.dp, Color(0xFF334155)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clickable { viewModel.recordAdClick(ad.id) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Surface(
-                                color = ZestBluePrimary,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Campaign,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        color = ZestOrange.copy(alpha = 0.2f),
-                                        shape = RoundedCornerShape(4.dp)
-                                    ) {
-                                        Text(
-                                            text = "SPONSORED",
-                                            color = ZestOrange,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = ad.title,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = ad.description,
-                                    color = Color.LightGray,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${song.artistName} • ${song.genre}",
+                                color = ZestTextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        Button(
-                            onClick = { viewModel.recordAdClick(ad.id) },
-                            colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
-                            shape = RoundedCornerShape(20.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(30.dp)
+                        IconButton(
+                            onClick = { viewModel.toggleLike(song) },
+                            modifier = Modifier.size(40.dp)
                         ) {
-                            Text(ad.actionLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Icon(
+                                imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Like",
+                                tint = if (isLiked) ZestBluePrimary else ZestTextSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { selectedSongForMenu = song },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Options",
+                                tint = ZestTextSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
                 }
@@ -501,72 +469,43 @@ fun HomeScreen(
         }
 
         // ====================================================================
-        // 6. POPULAR ARTISTS (WITH REAL PERSISTENT FOLLOW / FOLLOWING BUTTONS)
+        // 6. POPULAR ARTISTS (HORIZONTAL CIRCULAR CARDS WITH FOLLOW / FOLLOWING)
         // ====================================================================
         item {
-            Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "POPULAR ARTISTS",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp,
-                        color = Color.White,
-                        letterSpacing = 0.5.sp
-                    )
-                    Text(
-                        text = "See All",
-                        color = ZestCyan,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { viewModel.navigateTo(Screen.Search) }
-                    )
-                }
+            Column(modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)) {
+                SectionHeaderRow(
+                    title = "Popular Artists",
+                    actionText = "See All",
+                    onActionClick = { viewModel.navigateTo(Screen.Search) }
+                )
 
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(artists) { artist ->
+                    items(artists, key = { it.id }) { artist ->
                         val isFollowing = followedArtistIds.contains(artist.id)
 
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF131B2E)),
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ZestCharcoalCard,
+                            border = BorderStroke(0.8.dp, ZestBorderSubtle),
                             modifier = Modifier
-                                .width(120.dp)
+                                .width(126.dp)
                                 .clickable { viewModel.navigateTo(Screen.ArtistDetail(artist.id)) }
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(10.dp),
+                                    .padding(12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                // Circular Avatar with gradient
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(ZestBluePrimary, ZestCyan)
-                                            )
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = artist.artistName.take(1).uppercase(),
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 24.sp
-                                    )
-                                }
+                                ArtistAvatar(
+                                    name = artist.artistName,
+                                    avatarUrl = artist.avatarUrl,
+                                    size = 68.dp,
+                                    borderColor = if (artist.verified) ZestBluePrimary else ZestBorderSubtle
+                                )
 
                                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -578,46 +517,47 @@ fun HomeScreen(
                                     Text(
                                         text = artist.artistName,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        color = ZestWhite,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (artist.verified) {
                                         Spacer(modifier = Modifier.width(3.dp))
                                         Icon(
-                                            imageVector = Icons.Default.CheckCircle,
+                                            imageVector = Icons.Default.Verified,
                                             contentDescription = "Verified",
-                                            tint = ZestCyan,
-                                            modifier = Modifier.size(12.dp)
+                                            tint = ZestBluePrimary,
+                                            modifier = Modifier.size(13.dp)
                                         )
                                     }
                                 }
 
                                 Text(
                                     text = "%,d followers".format(artist.followersCount),
-                                    color = Color.Gray,
+                                    color = ZestTextSecondary,
                                     fontSize = 10.sp,
                                     maxLines = 1
                                 )
 
                                 Spacer(modifier = Modifier.height(8.dp))
 
-                                // Direct Follow / Following Toggle Pill
                                 Surface(
-                                    color = if (isFollowing) Color(0xFF334155) else ZestOrange,
+                                    color = if (isFollowing) Color.Transparent else ZestBluePrimary,
                                     shape = RoundedCornerShape(16.dp),
+                                    border = if (isFollowing) BorderStroke(1.dp, ZestBorderSubtle) else null,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { viewModel.toggleFollowArtist(artist.id) }
                                 ) {
                                     Text(
                                         text = if (isFollowing) "Following" else "Follow",
-                                        color = Color.White,
-                                        fontSize = 10.sp,
+                                        color = if (isFollowing) ZestTextSecondary else ZestWhite,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(vertical = 4.dp),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        modifier = Modifier.padding(vertical = 5.dp),
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
@@ -628,302 +568,225 @@ fun HomeScreen(
         }
 
         // ====================================================================
-        // 7. TOP 10 HITS MALAWI (OFFICIAL PODIUM RANKING)
+        // 7. NEW RELEASES (HORIZONTAL SCROLLING MUSIC CARDS)
         // ====================================================================
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF131B2E)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "🔥 TOP 10 MALAWI",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.sp,
-                                color = Color.White,
-                                letterSpacing = 0.5.sp
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                color = ZestOrange,
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text(
-                                    text = "OFFICIAL",
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Ranked dynamically by verified stream counts",
-                            fontSize = 11.sp,
-                            color = Color.LightGray
-                        )
-                    }
-
-                    if (top10Hits.isNotEmpty()) {
-                        Button(
-                            onClick = {
-                                viewModel.playSong(top10Hits.first(), top10Hits)
-                                viewModel.showToast("Playing Top 10 Malawi sequence")
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Play Top 10", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Top 10 Tracks List
-        itemsIndexed(top10Hits) { index, song ->
-            val rank = index + 1
-            val isLiked = likedSongIds.contains(song.id) || song.isLiked
-            val isCurrentPlaying = currentSong?.id == song.id
-
-            val rankBadgeColor = when (rank) {
-                1 -> Color(0xFFFFD700) // Gold
-                2 -> Color(0xFFC0C0C0) // Silver
-                3 -> Color(0xFFCD7F32) // Bronze
-                else -> Color(0xFF475569)
-            }
-            val rankBadgeText = when (rank) {
-                1 -> "🥇 #1"
-                2 -> "🥈 #2"
-                3 -> "🥉 #3"
-                else -> "#$rank"
-            }
-
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 3.dp)
-                    .clickable { viewModel.playSong(song, top10Hits) }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Rank badge
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = rankBadgeColor.copy(alpha = 0.2f),
-                        border = BorderStroke(1.dp, rankBadgeColor),
-                        modifier = Modifier
-                            .width(40.dp)
-                            .height(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = rankBadgeText,
-                                color = rankBadgeColor,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = if (rank <= 3) 11.sp else 10.sp
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    CoverArtwork(
-                        title = song.title,
-                        coverUrl = song.coverUrl,
-                        size = 42.dp,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(8.dp))
+        if (newReleases.isNotEmpty()) {
+            item {
+                Column(modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)) {
+                    SectionHeaderRow(
+                        title = "New Releases",
+                        actionText = "Feed",
+                        onActionClick = { viewModel.navigateTo(Screen.Feed) }
                     )
 
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = song.title,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = if (isCurrentPlaying) ZestCyan else Color.White
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = song.artistName,
-                                color = ZestCyan,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "• %,d plays".format(song.playsCount),
-                                color = Color.Gray,
-                                fontSize = 10.sp
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(newReleases, key = { "new_${it.id}" }) { song ->
+                            HorizontalMusicCard(
+                                song = song,
+                                isPlayingCurrent = currentSong?.id == song.id && isPlaying,
+                                onPlay = { viewModel.playSong(song, newReleases) },
+                                onMenuClick = { selectedSongForMenu = song }
                             )
                         }
-                    }
-
-                    // Like & Play buttons
-                    IconButton(
-                        onClick = { viewModel.toggleLike(song) },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "Like",
-                            tint = if (isLiked) Color(0xFFEF4444) else Color.LightGray,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            if (isCurrentPlaying) viewModel.togglePlayPause()
-                            else viewModel.playSong(song, top10Hits)
-                        },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isCurrentPlaying && isPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
-                            contentDescription = "Play",
-                            tint = ZestOrange,
-                            modifier = Modifier.size(24.dp)
-                        )
                     }
                 }
             }
         }
 
         // ====================================================================
-        // 8. NEW RELEASES (HORIZONTAL SCROLLING ARTWORK CARDS)
+        // 8. TOP 5 MALAWI CHARTS SNAPSHOT (CLEAN NUMBERED ROWS, NO EMOJIS)
         // ====================================================================
         item {
-            Column(modifier = Modifier.padding(vertical = 12.dp)) {
-                Text(
-                    text = "NEW RELEASES",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
-                    color = Color.White,
-                    letterSpacing = 0.5.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                )
+            SectionHeaderRow(
+                title = "Top Charts Malawi",
+                actionText = "Full Chart",
+                onActionClick = { viewModel.navigateTo(Screen.Charts) },
+                modifier = Modifier.padding(top = 12.dp)
+            )
+        }
 
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+        itemsIndexed(trendingSongs.take(5), key = { _, song -> "chart_${song.id}" }) { index, song ->
+            val rank = index + 1
+            val isCurrent = currentSong?.id == song.id
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.playSong(song, trendingSongs) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$rank",
+                    color = if (rank <= 3) ZestBluePrimary else ZestTextSecondary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    modifier = Modifier.width(26.dp)
+                )
+                CoverArtwork(
+                    title = song.title,
+                    coverUrl = song.coverUrl,
+                    size = 46.dp,
+                    cornerRadius = 6.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = song.title,
+                        color = if (isCurrent) ZestCyan else ZestWhite,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${song.artistName} • %,d plays".format(song.playsCount),
+                        color = ZestTextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        if (isCurrent) viewModel.togglePlayPause() else viewModel.playSong(song, trendingSongs)
+                    },
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    items(newReleases) { song ->
-                        Card(
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF131B2E)),
-                            modifier = Modifier
-                                .width(130.dp)
-                                .clickable { viewModel.playSong(song) }
+                    Icon(
+                        imageVector = if (isCurrent && isPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircleOutline,
+                        contentDescription = "Play",
+                        tint = if (isCurrent) ZestBluePrimary else ZestWhite,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+
+        // ====================================================================
+        // 9. CLEAN SPONSORED PARTNER PLACEMENT
+        // ====================================================================
+        item {
+            discoverAdCampaign?.let { ad ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ZestCharcoalCard,
+                    border = BorderStroke(0.8.dp, ZestBorderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .clickable { viewModel.recordAdClick(ad.id) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Column(modifier = Modifier.padding(8.dp)) {
-                                CoverArtwork(
-                                    title = song.title,
-                                    coverUrl = song.coverUrl,
-                                    size = 114.dp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(114.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                color = ZestBluePrimary.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Campaign,
+                                        contentDescription = null,
+                                        tint = ZestBluePrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = song.title,
+                                    text = "SPONSORED • ${ad.title}",
+                                    color = ZestCyan,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = song.artistName,
-                                    color = Color.LightGray,
-                                    fontSize = 10.sp,
+                                    text = ad.description,
+                                    color = ZestTextSecondary,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { viewModel.recordAdClick(ad.id) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(ad.actionLabel, color = ZestWhite, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
         }
 
         // ====================================================================
-        // 9. LIVE NEWS & SPONSOR UPDATES
+        // 10. NEWS & UPDATES (NO EMOJIS)
         // ====================================================================
         if (newsArticles.isNotEmpty() || isOwner) {
             item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Column(modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "UPDATES & SPONSORS",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp,
-                            color = Color.White,
-                            letterSpacing = 0.5.sp
+                            text = "Updates & Broadcasts",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = ZestWhite
                         )
-
                         if (isOwner) {
                             TextButton(onClick = { showAddHomePostDialog = true }) {
-                                Text("+ Add Post", fontSize = 11.sp, color = ZestOrange, fontWeight = FontWeight.Bold)
+                                Text("+ Add Post", fontSize = 12.sp, color = ZestBluePrimary, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(newsArticles) { article ->
-                            Card(
+                            Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFF131B2E)),
+                                color = ZestCharcoalCard,
+                                border = BorderStroke(0.8.dp, ZestBorderSubtle),
                                 modifier = Modifier
                                     .width(240.dp)
                                     .clickable { selectedArticleForReading = article }
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Surface(
-                                        color = if (article.isLiveNews) Color(0xFFEF4444) else ZestAmber,
+                                        color = if (article.isLiveNews) ZestRed.copy(alpha = 0.2f) else ZestBluePrimary.copy(alpha = 0.2f),
                                         shape = RoundedCornerShape(4.dp)
                                     ) {
                                         Text(
-                                            text = if (article.isLiveNews) "🔴 LIVE" else "⭐ SPONSOR",
-                                            color = Color.White,
+                                            text = if (article.isLiveNews) "LIVE" else "SPONSORED",
+                                            color = if (article.isLiveNews) ZestRed else ZestCyan,
                                             fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
@@ -931,16 +794,16 @@ fun HomeScreen(
                                     Text(
                                         text = article.title,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        color = ZestWhite,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = article.summary,
-                                        fontSize = 10.sp,
-                                        color = Color.LightGray,
+                                        fontSize = 11.sp,
+                                        color = ZestTextSecondary,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -954,21 +817,20 @@ fun HomeScreen(
     }
 
     // ====================================================================
-    // DIALOGS & POPUPS
+    // PRESERVED DIALOGS (WITH CLEAN DARK & BLUE DESIGN, ZERO EMOJIS)
     // ====================================================================
-
-    // Song 3-Dots Options Menu
     if (selectedSongForMenu != null) {
         val song = selectedSongForMenu!!
         val isLiked = likedSongIds.contains(song.id) || song.isLiked
         AlertDialog(
             onDismissRequest = { selectedSongForMenu = null },
+            containerColor = ZestCharcoalCard,
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CoverArtwork(title = song.title, coverUrl = song.coverUrl, size = 40.dp)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
-                        Text(song.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(song.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = ZestWhite)
                         Text(song.artistName, fontSize = 11.sp, color = ZestCyan)
                     }
                 }
@@ -982,11 +844,10 @@ fun HomeScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.PlayArrow, null, tint = ZestOrange)
+                        Icon(Icons.Default.PlayArrow, null, tint = ZestBluePrimary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Play Track", color = Color.White)
+                        Text("Play Track", color = ZestWhite)
                     }
-
                     TextButton(
                         onClick = {
                             viewModel.toggleLike(song)
@@ -994,11 +855,10 @@ fun HomeScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isLiked) Color.Red else Color.White)
+                        Icon(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isLiked) ZestBluePrimary else ZestWhite)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isLiked) "Unlike Song" else "Like Song", color = Color.White)
+                        Text(if (isLiked) "Unlike Song" else "Like Song", color = ZestWhite)
                     }
-
                     TextButton(
                         onClick = {
                             viewModel.downloadSong(song)
@@ -1008,21 +868,19 @@ fun HomeScreen(
                     ) {
                         Icon(Icons.Default.Download, null, tint = ZestCyan)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (song.isOfflineDownloaded) "Downloaded Offline" else "Download Offline", color = Color.White)
+                        Text(if (song.isOfflineDownloaded) "Downloaded Offline" else "Download Offline", color = ZestWhite)
                     }
-
                     TextButton(
                         onClick = {
-                            viewModel.showToast("Shared ${song.title} to WhatsApp / Messages")
+                            viewModel.showToast("Shared ${song.title}")
                             selectedSongForMenu = null
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Share, null, tint = Color.LightGray)
+                        Icon(Icons.Default.Share, null, tint = ZestTextSecondary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Share Song", color = Color.White)
+                        Text("Share Song", color = ZestWhite)
                     }
-
                     if (song.artistId.isNotBlank()) {
                         TextButton(
                             onClick = {
@@ -1031,37 +889,37 @@ fun HomeScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.Person, null, tint = ZestOrange)
+                            Icon(Icons.Default.Person, null, tint = ZestBluePrimary)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("View Artist Profile", color = Color.White)
+                            Text("View Artist Profile", color = ZestWhite)
                         }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { selectedSongForMenu = null }) {
-                    Text("Close")
+                    Text("Close", color = ZestCyan)
                 }
             }
         )
     }
 
-    // Daily Gift Reward Dialog
     if (showGiftRewardDialog) {
         AlertDialog(
             onDismissRequest = { showGiftRewardDialog = false },
+            containerColor = ZestCharcoalCard,
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = ZestAmber)
+                    Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = ZestBluePrimary)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Zest Daily Bonus 🎁", fontWeight = FontWeight.Bold)
+                    Text("Zest Daily Bonus", fontWeight = FontWeight.Bold, color = ZestWhite)
                 }
             },
             text = {
                 Text(
-                    "You've claimed your daily stream boost! Enjoy ad-free listening credits and support local Malawian artists with every stream.",
+                    "Claim your daily stream boost credits and support Malawian artists with every stream.",
                     fontSize = 13.sp,
-                    color = Color.LightGray
+                    color = ZestTextSecondary
                 )
             },
             confirmButton = {
@@ -1070,7 +928,7 @@ fun HomeScreen(
                         viewModel.showToast("Claimed 50 Zest Stream Credits!")
                         showGiftRewardDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
                 ) {
                     Text("Claim Credits", fontWeight = FontWeight.Bold)
                 }
@@ -1078,27 +936,27 @@ fun HomeScreen(
         )
     }
 
-    // Article Reader Dialog
     if (selectedArticleForReading != null) {
         val article = selectedArticleForReading!!
         AlertDialog(
             onDismissRequest = { selectedArticleForReading = null },
+            containerColor = ZestCharcoalCard,
             title = {
                 Column {
                     Surface(
-                        color = if (article.isLiveNews) Color(0xFFEF4444) else ZestAmber,
+                        color = if (article.isLiveNews) ZestRed.copy(alpha = 0.2f) else ZestBluePrimary.copy(alpha = 0.2f),
                         shape = RoundedCornerShape(4.dp)
                     ) {
                         Text(
-                            text = if (article.isLiveNews) "🔴 LIVE BROADCAST" else "⭐ OFFICIAL SPONSOR",
-                            color = Color.White,
+                            text = if (article.isLiveNews) "LIVE BROADCAST" else "OFFICIAL SPONSOR",
+                            color = if (article.isLiveNews) ZestRed else ZestCyan,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(article.title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(article.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ZestWhite)
                 }
             },
             text = {
@@ -1106,30 +964,30 @@ fun HomeScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("By ${article.author} • ${article.date}", fontSize = 11.sp, color = Color.Gray)
-                    Text(article.content, fontSize = 13.sp, color = Color.White, lineHeight = 20.sp)
+                    Text("By ${article.author} • ${article.date}", fontSize = 11.sp, color = ZestTextTertiary)
+                    Text(article.content, fontSize = 13.sp, color = ZestTextSecondary, lineHeight = 20.sp)
                 }
             },
             confirmButton = {
-                Button(onClick = { selectedArticleForReading = null }) {
+                Button(
+                    onClick = { selectedArticleForReading = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
+                ) {
                     Text("Close")
                 }
             }
         )
     }
 
-    // Admin Quick-Publish Live News & Sponsor News Dialog
     if (showAddHomePostDialog) {
         var postTitle by remember { mutableStateOf("") }
         var postSummary by remember { mutableStateOf("") }
         var postContent by remember { mutableStateOf("") }
-        var postType by remember { mutableStateOf("Live News") }
-        var sponsorName by remember { mutableStateOf("") }
-        var actionLabel by remember { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { showAddHomePostDialog = false },
-            title = { Text("Publish to Home Feed", fontWeight = FontWeight.Bold) },
+            containerColor = ZestCharcoalCard,
+            title = { Text("Publish Update", fontWeight = FontWeight.Bold, color = ZestWhite) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1152,7 +1010,7 @@ fun HomeScreen(
                     OutlinedTextField(
                         value = postContent,
                         onValueChange = { postContent = it },
-                        label = { Text("Full Announcement Content") },
+                        label = { Text("Full Content") },
                         modifier = Modifier.fillMaxWidth().height(90.dp)
                     )
                 }
@@ -1165,16 +1023,13 @@ fun HomeScreen(
                                 title = postTitle.trim(),
                                 summary = postSummary.trim(),
                                 content = postContent.trim(),
-                                category = postType,
-                                isLiveNews = postType == "Live News",
-                                isSponsored = postType == "Sponsor News",
-                                sponsorName = if (postType == "Sponsor News") sponsorName.trim().ifBlank { "Official Sponsor" } else null,
-                                sponsorActionLabel = actionLabel.trim().ifBlank { null }
+                                category = "Live News",
+                                isLiveNews = true
                             )
                             showAddHomePostDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
                 ) {
                     Text("Publish", fontWeight = FontWeight.Bold)
                 }
@@ -1182,6 +1037,122 @@ fun HomeScreen(
             dismissButton = {
                 TextButton(onClick = { showAddHomePostDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+}
+
+@Composable
+private fun SectionHeaderRow(
+    title: String,
+    actionText: String,
+    onActionClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+            color = ZestWhite,
+            letterSpacing = (-0.2).sp
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onActionClick)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = actionText,
+                color = ZestCyan,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.width(3.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = actionText,
+                tint = ZestCyan,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HorizontalMusicCard(
+    song: Song,
+    isPlayingCurrent: Boolean,
+    onPlay: () -> Unit,
+    onMenuClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(146.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onPlay)
+    ) {
+        Box {
+            CoverArtwork(
+                title = song.title,
+                coverUrl = song.coverUrl,
+                size = 146.dp,
+                cornerRadius = 10.dp
+            )
+            Surface(
+                color = if (isPlayingCurrent) ZestBluePrimary else ZestBlack.copy(alpha = 0.72f),
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isPlayingCurrent) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play",
+                        tint = ZestWhite,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            IconButton(
+                onClick = onMenuClick,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "More",
+                    tint = ZestWhite,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = song.title,
+            color = if (isPlayingCurrent) ZestCyan else ZestWhite,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = song.artistName,
+            color = ZestTextSecondary,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

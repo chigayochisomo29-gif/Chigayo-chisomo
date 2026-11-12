@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.model.SleepTimerDuration
 import com.example.ui.theme.*
 import com.example.viewmodel.ZestViewModel
@@ -33,18 +35,18 @@ import com.example.viewmodel.ZestViewModel
 @Composable
 fun GlassBox(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = RoundedCornerShape(14.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background == ZestNavyDark
-    val bg = if (isDark) ZestNavySurfaceCard.copy(alpha = 0.85f) else ZestLightSurfaceCard
-    val borderCol = if (isDark) ZestBorderGlass else ZestLightBorder.copy(alpha = 0.6f)
+    val isDark = MaterialTheme.colorScheme.background == ZestBlack || MaterialTheme.colorScheme.background == ZestNavyDark
+    val bg = if (isDark) ZestCharcoalCard else ZestLightSurfaceCard
+    val borderCol = if (isDark) ZestBorderSubtle else ZestLightBorder.copy(alpha = 0.7f)
 
     Box(
         modifier = modifier
             .clip(shape)
             .background(bg)
-            .border(BorderStroke(1.dp, borderCol), shape),
+            .border(BorderStroke(0.8.dp, borderCol), shape),
         content = content
     )
 }
@@ -54,26 +56,83 @@ fun CoverArtwork(
     title: String,
     modifier: Modifier = Modifier,
     coverUrl: String? = null,
-    size: Dp = 48.dp
+    size: Dp = 48.dp,
+    cornerRadius: Dp = 8.dp
 ) {
     val char = title.take(1).uppercase().ifBlank { "Z" }
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .background(
                 Brush.linearGradient(
-                    listOf(ZestBluePrimary, ZestCyan)
+                    listOf(ZestBlueDeep, ZestCharcoalElevated, ZestBluePrimary.copy(alpha = 0.65f))
                 )
             ),
         contentAlignment = Alignment.Center
     ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Default.GraphicEq,
+                contentDescription = null,
+                tint = ZestBluePrimary.copy(alpha = 0.85f),
+                modifier = Modifier.size((size.value * 0.28f).coerceIn(12f, 44f).dp)
+            )
+            if (size >= 40.dp) {
+                Text(
+                    text = char,
+                    color = ZestWhite.copy(alpha = 0.9f),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (size.value * 0.24f).coerceIn(10f, 34f).sp
+                )
+            }
+        }
+        if (!coverUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = "$title artwork",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+fun ArtistAvatar(
+    name: String,
+    avatarUrl: String? = null,
+    size: Dp = 56.dp,
+    modifier: Modifier = Modifier,
+    borderColor: Color = ZestBorderSubtle
+) {
+    val initial = name.take(1).uppercase().ifBlank { "A" }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(ZestBlueDeep, ZestBluePrimary)
+                )
+            )
+            .border(BorderStroke(1.dp, borderColor), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
         Text(
-            text = char,
+            text = initial,
             color = ZestWhite,
             fontWeight = FontWeight.Bold,
-            fontSize = (size.value * 0.45f).sp
+            fontSize = (size.value * 0.38f).coerceIn(12f, 36f).sp
         )
+        if (!avatarUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = avatarUrl,
+                contentDescription = "$name profile picture",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
@@ -93,8 +152,8 @@ fun VerifiedBadge(
     var showDialog by remember { mutableStateOf(false) }
 
     val tint = when {
-        isOwner -> Color(0xFFEF4444)
-        isVerified -> ZestCyan
+        isOwner -> ZestCyan
+        isVerified -> ZestBluePrimary
         else -> ZestTextTertiary
     }
 
@@ -696,18 +755,29 @@ fun SponsoredAdBannerCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        // Family-safe shield
+                        // Family-safe shield (clean SVG icon, no emoji)
                         Surface(
                             color = ZestGreen.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(3.dp)
+                            shape = RoundedCornerShape(4.dp)
                         ) {
-                            Text(
-                                text = "🛡️ G-Safe",
-                                color = ZestGreen,
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = ZestGreen,
+                                    modifier = Modifier.size(9.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "G-Safe",
+                                    color = ZestGreen,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                     Text(
@@ -883,7 +953,7 @@ fun EditProfileDialog(
         confirmButton = {
             Button(
                 onClick = { if (name.isNotBlank()) onSave(name, bio) },
-                colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+                colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
             ) {
                 Text("Save Changes", fontWeight = FontWeight.Bold)
             }
@@ -958,7 +1028,7 @@ fun ReportToAdminDialog(
         confirmButton = {
             Button(
                 onClick = { if (reason.isNotBlank()) onSubmit(category, reason, details) },
-                colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+                colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
             ) {
                 Text("Submit Report", fontWeight = FontWeight.Bold)
             }

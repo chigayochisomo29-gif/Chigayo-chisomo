@@ -6,9 +6,11 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.media.PlaybackParams
 import com.example.data.model.AudioModEffect
+import com.example.data.model.AudioStorageValidator
 import com.example.data.model.SleepTimerDuration
 import com.example.data.model.Song
 import kotlinx.coroutines.*
@@ -44,6 +46,9 @@ class AudioPlayerManager(
 
     private val _isBuffering = MutableStateFlow(false)
     val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
+
+    private val _bufferPercent = MutableStateFlow(0)
+    val bufferPercent: StateFlow<Int> = _bufferPercent.asStateFlow()
 
     private val _playbackError = MutableStateFlow<String?>(null)
     val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
@@ -81,6 +86,7 @@ class AudioPlayerManager(
     private var progressJob: Job? = null
 
     var onSleepTimerFinished: (() -> Unit)? = null
+    var streamUrlResolver: (suspend (Song) -> Pair<String?, Map<String, String>?>)? = null
 
     init {
         startProgressTracker()
@@ -144,7 +150,12 @@ class AudioPlayerManager(
         }
     }
 
-    fun playSong(song: Song, playlistQueue: List<Song> = emptyList()) {
+    fun playSong(
+        song: Song,
+        playlistQueue: List<Song> = emptyList(),
+        resolvedStreamUrl: String? = null,
+        authHeaders: Map<String, String>? = null
+    ) {
         if (playlistQueue.isNotEmpty()) {
             _queue.value = playlistQueue
         } else if (!_queue.value.any { it.id == song.id }) {
@@ -153,8 +164,10 @@ class AudioPlayerManager(
 
         _currentSong.value = song
         _currentPositionMs.value = 0L
+        _bufferPercent.value = 0
         _playbackError.value = null
         _isBuffering.value = true
+        _isPlaying.value = false
         _playbackState.value = PlaybackState.BUFFERING
 
         mediaPlayer?.release()
@@ -165,6 +178,22 @@ class AudioPlayerManager(
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .build()
             )
+            setOnBufferingUpdateListener { _, percent ->
+                _bufferPercent.value = percent.coerceIn(0, 100)
+            }
+            setOnInfoListener { _, what, _ ->
+                when (what) {
+                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                        _isBuffering.value = true
+                        true
+                    }
+                    MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                        _isBuffering.value = false
+                        true
+                    }
+                    else -> false
+                }
+            }
             setOnPreparedListener { player ->
                 requestAudioFocus()
                 applyPlaybackParams()
@@ -192,7 +221,7 @@ class AudioPlayerManager(
                 _isPlaying.value = false
                 _isBuffering.value = false
                 _playbackState.value = PlaybackState.ERROR
-                _playbackError.value = "Playback error ($what, $extra). Could not load audio."
+                _playbackError.value = "Playback error ($what, $extra). Verify network connection or re-download track."
                 true
             }
         }
@@ -200,13 +229,16 @@ class AudioPlayerManager(
 
         scope.launch(Dispatchers.IO) {
             var configured = false
+            var sourceError: String? = null
 
-            // 1. Try local downloaded file
-            if (song.isOfflineDownloaded && song.localFilePath != null) {
-                val localFile = File(song.localFilePath)
-                if (localFile.exists() && localFile.length() > 0) {
+            // 1. Try verified offline downloaded file on device
+            val offlinePath = song.localFilePath?.takeIf { song.isOfflineDownloaded && it.isNotBlank() }
+            if (offlinePath != null) {
+                val localFile = File(offlinePath)
+                if (localFile.exists() && localFile.length() > 0L) {
                     try {
                         mp.setDataSource(localFile.absolutePath)
+                        _bufferPercent.value = 100
                         configured = true
                     } catch (e: Exception) {
                         configured = false
@@ -214,42 +246,57 @@ class AudioPlayerManager(
                 }
             }
 
-            // 2. Try bundled asset audio file
+            // 2. Try local file path (e.g. artist previewing own staged local file)
+            if (!configured && (song.audioUrl.startsWith("/") || song.audioUrl.startsWith("file://"))) {
+                val rawPath = song.audioUrl.removePrefix("file://")
+                val localFile = File(rawPath)
+                if (localFile.exists() && localFile.length() > 0L) {
+                    try {
+                        mp.setDataSource(localFile.absolutePath)
+                        _bufferPercent.value = 100
+                        configured = true
+                    } catch (e: Exception) {
+                        configured = false
+                    }
+                }
+            }
+
+            // 3. Stream directly from Cloud Storage URL (supports HTTP Range requests & seeking via MediaPlayer)
             if (!configured) {
+                val (resolvedUrl, resolvedHeaders) = if (resolvedStreamUrl != null) {
+                    resolvedStreamUrl to authHeaders
+                } else {
+                    runCatching { streamUrlResolver?.invoke(song) }.getOrNull() ?: (null to null)
+                }
+                val streamUrl = (resolvedUrl ?: song.audioUrl).trim()
+                if (streamUrl.startsWith("http://") || streamUrl.startsWith("https://")) {
+                    try {
+                        if (!resolvedHeaders.isNullOrEmpty()) {
+                            mp.setDataSource(context, Uri.parse(streamUrl), resolvedHeaders)
+                        } else {
+                            mp.setDataSource(context, Uri.parse(streamUrl))
+                        }
+                        configured = true
+                    } catch (e: Exception) {
+                        configured = false
+                        sourceError = e.message
+                    }
+                }
+            }
+
+            // 4. Bundled catalog tracks (s_01..s_11 only — never mask broken uploads with s_01)
+            if (!configured && AudioStorageValidator.isBundledCatalogTrackId(song.id)) {
                 val assetTrackName = "tracks/${song.id}.wav"
                 var afd: AssetFileDescriptor? = null
                 try {
                     afd = context.assets.openFd(assetTrackName)
                     mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    _bufferPercent.value = 100
                     configured = true
                 } catch (e: Exception) {
                     configured = false
                 } finally {
                     try { afd?.close() } catch (_: Exception) {}
-                }
-            }
-
-            // 3. Try online streaming URL
-            if (!configured && song.audioUrl.isNotBlank() && (song.audioUrl.startsWith("http://") || song.audioUrl.startsWith("https://"))) {
-                try {
-                    mp.setDataSource(song.audioUrl)
-                    configured = true
-                } catch (e: Exception) {
-                    configured = false
-                }
-            }
-
-            // 4. Final fallback to default asset track s_01.wav if available
-            if (!configured) {
-                var fallbackAfd: AssetFileDescriptor? = null
-                try {
-                    fallbackAfd = context.assets.openFd("tracks/s_01.wav")
-                    mp.setDataSource(fallbackAfd.fileDescriptor, fallbackAfd.startOffset, fallbackAfd.length)
-                    configured = true
-                } catch (e: Exception) {
-                    configured = false
-                } finally {
-                    try { fallbackAfd?.close() } catch (_: Exception) {}
                 }
             }
 
@@ -267,7 +314,8 @@ class AudioPlayerManager(
                     _isPlaying.value = false
                     _isBuffering.value = false
                     _playbackState.value = PlaybackState.ERROR
-                    _playbackError.value = "Audio source not available for '${song.title}'."
+                    _playbackError.value = sourceError?.let { "Unable to stream '${song.title}': $it" }
+                        ?: "Audio file not available offline or in cloud storage for '${song.title}'."
                 }
             }
         }

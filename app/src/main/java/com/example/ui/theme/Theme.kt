@@ -1,7 +1,6 @@
 package com.example.ui.theme
 
 import android.app.Activity
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -12,27 +11,32 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
-    primary = ZestCyan,
-    onPrimary = ZestNavyDark,
-    primaryContainer = ZestBluePrimary,
-    onPrimaryContainer = ZestWhite,
-    secondary = ZestAmber,
-    onSecondary = ZestNavyDark,
-    background = ZestNavyDark,
+    primary = ZestBluePrimary,
+    onPrimary = ZestWhite,
+    primaryContainer = ZestBlueDeep,
+    onPrimaryContainer = ZestCyan,
+    secondary = ZestCyan,
+    onSecondary = ZestBlack,
+    secondaryContainer = ZestCharcoalElevated,
+    onSecondaryContainer = ZestWhite,
+    background = ZestBlack,
     onBackground = ZestTextPrimary,
-    surface = ZestNavySurface,
+    surface = ZestCharcoal,
     onSurface = ZestTextPrimary,
-    surfaceVariant = ZestNavySurfaceElevated,
+    surfaceVariant = ZestCharcoalCard,
     onSurfaceVariant = ZestTextSecondary,
-    outline = ZestBorderGlass
+    outline = ZestBorderSubtle,
+    outlineVariant = ZestBorderGlass,
+    error = ZestRed,
+    onError = ZestWhite
 )
 
 private val LightColorScheme = lightColorScheme(
     primary = ZestBluePrimary,
     onPrimary = ZestWhite,
-    primaryContainer = ZestCyan.copy(alpha = 0.2f),
+    primaryContainer = ZestBluePrimary.copy(alpha = 0.14f),
     onPrimaryContainer = ZestBluePrimary,
-    secondary = ZestAmber,
+    secondary = ZestCyan,
     onSecondary = ZestWhite,
     background = ZestLightBackground,
     onBackground = ZestLightTextPrimary,
@@ -54,8 +58,13 @@ fun ZestMediaTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
+                @Suppress("DEPRECATION")
                 window.statusBarColor = colorScheme.background.toArgb()
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = (if (darkTheme) ZestCharcoalNav else colorScheme.surface).toArgb()
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
             }
         }
     }

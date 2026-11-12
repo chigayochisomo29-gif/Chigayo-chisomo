@@ -375,7 +375,7 @@ fun CreatorEarningsScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = "📊 Revenue & Stream Performance",
+                                    text = "Revenue & Stream Performance",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 16.sp
                                 )
@@ -505,7 +505,7 @@ fun CreatorEarningsScreen(
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Text(
-                            text = "📈 Growth & Payout Readiness Curve",
+                            text = "Growth & Payout Readiness Curve",
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp
                         )

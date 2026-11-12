@@ -349,7 +349,7 @@ private fun AdminPlatformInsightsView(
                 FilterChip(
                     selected = selectedArtist == null,
                     onClick = { viewModel.selectInsightsArtist(null) },
-                    label = { Text("🌐 All Artists") },
+                    label = { Text("All Artists") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ZestOrange,
                         selectedLabelColor = Color.White
@@ -684,7 +684,7 @@ private fun PrivateArtistInsightsView(
                 ) {
                     Icon(Icons.Default.QueryStats, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("📊 View Interactive Earnings Charts & Room Payouts", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("View Interactive Earnings Charts & Room Payouts", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         }
@@ -768,7 +768,7 @@ private fun PrivateArtistInsightsView(
                                             }
                                         }
                                         Surface(shape = RoundedCornerShape(4.dp), color = NeonEmerald.copy(alpha = 0.2f)) {
-                                            Text("✓ Verified KYC", color = NeonEmerald, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                            Text("Verified KYC", color = NeonEmerald, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                         }
                                     }
                                 }

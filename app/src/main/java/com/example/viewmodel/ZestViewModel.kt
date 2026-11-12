@@ -15,7 +15,9 @@ import kotlinx.coroutines.withContext
 
 sealed class Screen {
     object Home : Screen()
+    object Charts : Screen()
     object Search : Screen()
+    object Feed : Screen()
     object Library : Screen()
     object Insights : Screen()
     object Profile : Screen()
@@ -67,10 +69,43 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         repository.sessionManager.isDarkTheme = next
     }
 
-    // Data from Room Repository
+    // Data from Room Repository & Cloud Storage
     val currentUser: StateFlow<User?> = repository.currentUser
     val approvedSongs: StateFlow<List<Song>> = repository.approvedSongs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allSongsForAdmin: StateFlow<List<Song>> = repository.allSongsForAdmin
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val pendingApprovalSongs: StateFlow<List<Song>> = repository.pendingApprovalSongs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeUploadJob: StateFlow<UploadJob?> = repository.activeUploadJob
+    val downloadProgressMap: StateFlow<Map<String, Float>> = repository.downloadProgress
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val artistUploadJobs: StateFlow<List<UploadJob>> = currentUser
+        .flatMapLatest { user ->
+            when {
+                user == null -> flowOf(emptyList())
+                isPlatformOwner(user) -> repository.allUploadJobs
+                else -> repository.getUploadJobsForArtist(user.id)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val currentArtistAllSongs: StateFlow<List<Song>> = currentUser
+        .flatMapLatest { user ->
+            if (user == null) flowOf(emptyList()) else repository.getSongsForArtist(user.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _storageDashboardSummary = MutableStateFlow(StorageDashboardSummary())
+    val storageDashboardSummary: StateFlow<StorageDashboardSummary> = _storageDashboardSummary.asStateFlow()
+
+    private val _isStorageLoading = MutableStateFlow(false)
+    val isStorageLoading: StateFlow<Boolean> = _isStorageLoading.asStateFlow()
 
     val likedSongs: StateFlow<List<Song>> = repository.getLikedSongs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -280,6 +315,9 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     // Audio Player State
     val currentSong: StateFlow<Song?> = playerManager.currentSong
     val isPlaying: StateFlow<Boolean> = playerManager.isPlaying
+    val isBuffering: StateFlow<Boolean> = playerManager.isBuffering
+    val bufferPercent: StateFlow<Int> = playerManager.bufferPercent
+    val playbackError: StateFlow<String?> = playerManager.playbackError
     val currentPositionMs: StateFlow<Long> = playerManager.currentPositionMs
     val durationMs: StateFlow<Long> = playerManager.durationMs
     val isShuffle: StateFlow<Boolean> = playerManager.isShuffle
@@ -290,7 +328,22 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     val sleepTimerRemainingSeconds: StateFlow<Int?> = playerManager.sleepTimerRemainingSeconds
     var showSleepTimerModal = MutableStateFlow(false)
 
+    // Role-specific settings: Artist Payout & Balance (must be initialized before init block collects currentUser)
+    private val _artistPaymentSettings = MutableStateFlow(
+        repository.sessionManager.getArtistPaymentSettings(repository.currentUser.value?.id)
+    )
+    val artistPaymentSettings: StateFlow<ArtistPaymentSettings> = _artistPaymentSettings.asStateFlow()
+
+    // Role-specific settings: Listener Preferences (must be initialized before init block collects currentUser)
+    private val _listenerSettings = MutableStateFlow(
+        repository.sessionManager.getListenerSettings(repository.currentUser.value?.id)
+    )
+    val listenerSettings: StateFlow<ListenerSettings> = _listenerSettings.asStateFlow()
+
     init {
+        playerManager.streamUrlResolver = { song ->
+            repository.resolvePlayableStream(song)
+        }
         playerManager.onSleepTimerFinished = {
             showToast("Sleep timer finished: Playback paused.")
         }
@@ -496,7 +549,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         listOf(
             NewsArticle(
                 id = "n_live_01",
-                title = "🔴 LIVE: 2026 Malawi Music Awards Nominees Announced",
+                title = "LIVE: 2026 Malawi Music Awards Nominees Announced",
                 summary = "Driemo, Gwamba, and Namadingo lead top nominations live from Bingu International Convention Centre (BICC).",
                 content = "The Ministry of Youth, Sports and Culture alongside Zest Media announced this year's official category nominees. Streaming activity directly contributes to the People's Choice voting results.",
                 category = "Live News",
@@ -507,7 +560,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             ),
             NewsArticle(
                 id = "n_sp_01",
-                title = "⭐ SPONSORED: Stream Unlimited Malawian Music with TNM Yabwino",
+                title = "SPONSORED: Stream Unlimited Malawian Music with TNM Yabwino",
                 summary = "TNM Malawi partners with Zest Media to give all users zero-rated local music streaming on 4G LTE.",
                 content = "Dial *200# or open TNM SmartApp to activate free streaming bundles for all local Malawian artists on Zest Media.",
                 category = "Sponsor News",
@@ -556,7 +609,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             sponsorActionLabel = sponsorActionLabel
         )
         _newsArticles.update { listOf(article) + it }
-        showToast(if (isLiveNews) "🔴 Live news broadcasted to Home!" else if (isSponsored) "⭐ Sponsor news added to Home!" else "News article published to Home!")
+        showToast(if (isLiveNews) "Live news broadcasted to Feed!" else if (isSponsored) "Sponsor news added to Feed!" else "News article published to Feed!")
     }
 
     fun publishNewsArticle(title: String, summary: String, content: String, category: String) {
@@ -571,8 +624,9 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     // Playback control wrappers
     fun playSong(song: Song, customQueue: List<Song>? = null) {
         val q = customQueue ?: approvedSongs.value
-        playerManager.playSong(song, q)
         viewModelScope.launch {
+            val (resolvedUrl, headers) = repository.resolvePlayableStream(song)
+            playerManager.playSong(song, q, resolvedUrl, headers)
             repository.recordSongPlay(song.id)
         }
     }
@@ -766,51 +820,148 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateUserAvatar(avatarUri: String) {
         val curr = currentUser.value ?: return
-        val updated = curr.copy(avatarUrl = avatarUri)
-        repository.updateLocalUser(updated)
-        showToast("Profile picture updated!")
+        viewModelScope.launch {
+            val res = repository.uploadProfileImage(curr.id, "avatar", avatarUri)
+            if (res.isSuccess) {
+                val persistedUrl = res.getOrThrow()
+                val updated = curr.copy(avatarUrl = persistedUrl)
+                repository.updateLocalUser(updated)
+                showToast("Profile picture saved permanently!")
+            } else {
+                showToast("Failed to save profile picture: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun updateUserCover(coverUri: String) {
         val curr = currentUser.value ?: return
-        val updated = curr.copy(coverUrl = coverUri)
-        repository.updateLocalUser(updated)
-        showToast("Cover photo updated!")
+        viewModelScope.launch {
+            val res = repository.uploadProfileImage(curr.id, "cover", coverUri)
+            if (res.isSuccess) {
+                val persistedUrl = res.getOrThrow()
+                val updated = curr.copy(coverUrl = persistedUrl)
+                repository.updateLocalUser(updated)
+                showToast("Cover photo saved permanently!")
+            } else {
+                showToast("Failed to save cover photo: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
-    // Song Upload (for Artists and Admin)
+    // Real Cloud Storage Song Upload (for Artists and Admin)
     fun uploadSong(
         title: String,
         genre: String,
+        releaseYear: String = "2026",
         audioPath: String,
         coverPath: String?,
         lyrics: String?,
-        onComplete: (Boolean) -> Unit
+        onComplete: (Boolean, String?) -> Unit
     ) {
         viewModelScope.launch {
-            val user = currentUser.value
-            val artistName = user?.fullName ?: "Independent Artist"
-            val artistId = user?.id ?: "artist_${System.currentTimeMillis()}"
-            val uploaded = repository.uploadSong(
+            val res = repository.uploadSongWithCloudStorage(
                 title = title,
                 genre = genre,
-                artistName = artistName,
-                artistId = artistId,
-                audioPathOrUrl = audioPath,
-                coverPathOrUrl = coverPath,
+                releaseYear = releaseYear,
+                audioUriString = audioPath,
+                coverUriString = coverPath.orEmpty(),
                 lyrics = lyrics
             )
-            showToast("Song '${uploaded.title}' published successfully!")
-            onComplete(true)
+            if (res.isSuccess) {
+                val uploaded = res.getOrThrow()
+                val msg = if (uploaded.isPublished) {
+                    "Verified & published '${uploaded.title}' to cloud storage ('music' bucket)!"
+                } else {
+                    "Uploaded & verified '${uploaded.title}' in 'private-uploads'. Pending Master Admin approval."
+                }
+                showToast(msg)
+                onComplete(true, msg)
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Cloud upload failed."
+                showToast(err)
+                onComplete(false, err)
+            }
+        }
+    }
+
+    fun retryUploadJob(
+        jobId: String,
+        onComplete: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val res = repository.retryUploadJob(jobId)
+            if (res.isSuccess) {
+                val song = res.getOrThrow()
+                val msg = if (song.isPublished) {
+                    "Retry succeeded! '${song.title}' published to 'music' bucket."
+                } else {
+                    "Retry succeeded! '${song.title}' uploaded to 'private-uploads' for admin review."
+                }
+                showToast(msg)
+                onComplete(true, msg)
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Retry failed."
+                showToast(err)
+                onComplete(false, err)
+            }
+        }
+    }
+
+    fun approveAndPublishSong(songId: String) {
+        viewModelScope.launch {
+            val res = repository.approveAndPublishSong(songId)
+            if (res.isSuccess) {
+                val song = res.getOrThrow()
+                showToast("Approved '${song.title}' & moved to public 'music' bucket!")
+                refreshStorageDashboard()
+            } else {
+                showToast("Approval failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun rejectSong(songId: String, reason: String) {
+        viewModelScope.launch {
+            val res = repository.rejectSong(songId, reason)
+            if (res.isSuccess) {
+                showToast("Track rejected and artist notified.")
+                refreshStorageDashboard()
+            } else {
+                showToast("Rejection failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun refreshStorageDashboard() {
+        viewModelScope.launch {
+            _isStorageLoading.value = true
+            runCatching { repository.computeStorageDashboardSummary() }
+                .onSuccess { summary -> _storageDashboardSummary.value = summary }
+            _isStorageLoading.value = false
+        }
+    }
+
+    fun cleanupOrphanedStorageFiles() {
+        viewModelScope.launch {
+            val currentOrphans = _storageDashboardSummary.value.orphanedFiles
+            val res = repository.cleanupOrphanedStorageFiles(currentOrphans)
+            if (res.isSuccess) {
+                val count = res.getOrDefault(0)
+                showToast("Removed $count unreferenced orphaned file(s). All active songs & profiles untouched.")
+                refreshStorageDashboard()
+            } else {
+                showToast("Cleanup failed: ${res.exceptionOrNull()?.message}")
+            }
         }
     }
 
     // Delete Song (Artists can delete their uploaded songs, Admin can delete any song)
     fun deleteSong(songId: String) {
         viewModelScope.launch {
-            val s = approvedSongs.value.firstOrNull { it.id == songId }
+            val s = allSongsForAdmin.value.firstOrNull { it.id == songId } ?: approvedSongs.value.firstOrNull { it.id == songId }
             repository.deleteSong(songId)
             showToast("Song '${s?.title ?: songId}' removed.")
+            refreshStorageDashboard()
         }
     }
 
@@ -885,12 +1036,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         showToast("Report deleted.")
     }
 
-    // Role-specific settings: Artist Payout & Balance
-    private val _artistPaymentSettings = MutableStateFlow(
-        repository.sessionManager.getArtistPaymentSettings(repository.currentUser.value?.id)
-    )
-    val artistPaymentSettings: StateFlow<ArtistPaymentSettings> = _artistPaymentSettings.asStateFlow()
-
+    // Role-specific settings methods: Artist Payout & Balance
     fun updateArtistPaymentMethods(airtelPhone: String, mpambaPhone: String) {
         val updated = _artistPaymentSettings.value.copy(
             airtelMoneyPhone = airtelPhone.trim(),
@@ -922,12 +1068,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         showToast("Withdrawal of MK %,d via %s (%s) submitted to Admin!".format(amountMwk, method, phone))
     }
 
-    // Role-specific settings: Listener Preferences
-    private val _listenerSettings = MutableStateFlow(
-        repository.sessionManager.getListenerSettings(repository.currentUser.value?.id)
-    )
-    val listenerSettings: StateFlow<ListenerSettings> = _listenerSettings.asStateFlow()
-
+    // Role-specific settings methods: Listener Preferences
     fun updateListenerSettings(
         audioQuality: String = _listenerSettings.value.audioQuality,
         crossfadeSeconds: Int = _listenerSettings.value.crossfadeSeconds,

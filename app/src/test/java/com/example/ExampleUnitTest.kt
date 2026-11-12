@@ -1,9 +1,12 @@
 package com.example
 
 import com.example.data.model.AudioModEffect
+import com.example.data.model.AudioStorageValidator
 import com.example.data.model.PayoutDestination
+import com.example.data.model.StorageObjectRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -76,5 +79,53 @@ class ExampleUnitTest {
         assertFalse(canFollow("user_admin", "artist_profile_admin", "artist_profile_admin"))
         // Normal user can follow artist
         assertTrue(canFollow("listener_42", "artist_eli_njuchi", null))
+    }
+
+    @Test
+    fun testAudioStorageFormatValidationAndPaths() {
+        assertEquals("mp3", AudioStorageValidator.resolveAudioExtension("track_demo.MP3"))
+        assertEquals("m4a", AudioStorageValidator.resolveAudioExtension("audio/mp4"))
+        assertEquals("wav", AudioStorageValidator.resolveAudioExtension("audio/wav"))
+        assertEquals("flac", AudioStorageValidator.resolveAudioExtension("master.flac"))
+        assertNull(AudioStorageValidator.resolveAudioExtension("document.pdf"))
+        assertNull(AudioStorageValidator.resolveAudioExtension("video/mp4"))
+
+        val audioPath = AudioStorageValidator.buildAudioObjectPath("artist/malawi 1", "s_upl_99", "mp3")
+        assertEquals("artist_malawi_1/s_upl_99.mp3", audioPath)
+
+        val artPath = AudioStorageValidator.buildArtworkObjectPath("artist_01", "s_upl_99", "png")
+        assertEquals("artist_01/s_upl_99_cover.png", artPath)
+
+        val avatarPath = AudioStorageValidator.buildProfileImageObjectPath("usr_1", "avatar", 12345L, "jpg")
+        assertEquals("usr_1/avatar_12345.jpg", avatarPath)
+    }
+
+    @Test
+    fun testBundledTrackBoundaryAndSafeOrphanFiltering() {
+        // Bundled tracks exist only for s_01..s_11 — user uploads must never resolve to bundled fallback
+        assertTrue(AudioStorageValidator.isBundledCatalogTrackId("s_01"))
+        assertTrue(AudioStorageValidator.isBundledCatalogTrackId("s_11"))
+        assertFalse(AudioStorageValidator.isBundledCatalogTrackId("s_12"))
+        assertFalse(AudioStorageValidator.isBundledCatalogTrackId("s_upl_1730000"))
+
+        val remote = listOf(
+            StorageObjectRecord("music", "a_01/s_01.mp3", 4_000_000L),
+            StorageObjectRecord("artwork", "a_01/s_01_cover.jpg", 250_000L),
+            StorageObjectRecord("private-uploads", "a_02/s_pending.mp3", 3_500_000L),
+            StorageObjectRecord("music", "a_01/abandoned_old.mp3", 5_000_000L)
+        )
+        val referenced = setOf(
+            "music/a_01/s_01.mp3",
+            "artwork/a_01/s_01_cover.jpg",
+            "private-uploads/a_02/s_pending.mp3"
+        )
+        val orphans = AudioStorageValidator.filterSafeOrphans(remote, referenced)
+        assertEquals(1, orphans.size)
+        assertEquals("music/a_01/abandoned_old.mp3", orphans.first().fullKey)
+
+        // Monthly cost estimation: free within 1 GB quota, ~$0.021/GB above quota
+        assertEquals(0.0, AudioStorageValidator.calculateMonthlyCostUsd(500L * 1024L * 1024L), 0.0001)
+        val twoGb = 2L * 1024L * 1024L * 1024L
+        assertEquals(0.021, AudioStorageValidator.calculateMonthlyCostUsd(twoGb), 0.0001)
     }
 }

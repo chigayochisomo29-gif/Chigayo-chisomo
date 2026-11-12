@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,12 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Song
+import com.example.data.model.UserRole
+import com.example.ui.components.ArtistAvatar
 import com.example.ui.components.CoverArtwork
-import com.example.ui.components.GlassBox
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.*
 import com.example.viewmodel.Screen
@@ -31,12 +34,23 @@ fun LibraryScreen(
     viewModel: ZestViewModel,
     modifier: Modifier = Modifier
 ) {
+    val currentUser by viewModel.currentUser.collectAsState()
     val likedSongs by viewModel.likedSongs.collectAsState()
     val offlineDownloads by viewModel.offlineDownloads.collectAsState()
     val userPlaylists by viewModel.userPlaylists.collectAsState()
+    val currentSong by viewModel.currentSong.collectAsState()
+    val isPlaying by viewModel.isPlaying.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
-    val tabs = listOf("Liked Songs (${likedSongs.size})", "Offline (${offlineDownloads.size})", "Playlists (${userPlaylists.size})")
+
+    val isOwnerOrAdmin = currentUser?.role == UserRole.ADMIN || viewModel.isPlatformOwner()
+    val isArtistOrAdmin = currentUser?.role == UserRole.ARTIST || isOwnerOrAdmin
+
+    val tabs = listOf(
+        "Liked (${likedSongs.size})",
+        "Offline (${offlineDownloads.size})",
+        "Playlists (${userPlaylists.size})"
+    )
 
     if (showCreatePlaylistDialog) {
         CreatePlaylistDialog(
@@ -51,123 +65,237 @@ fun LibraryScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
+            .background(ZestBlack)
             .statusBarsPadding()
             .testTag("library_screen"),
-        contentPadding = PaddingValues(bottom = 120.dp)
+        contentPadding = PaddingValues(bottom = 148.dp)
     ) {
+        // Spotify/Audiomack-inspired Library Header + Utility Shortcuts
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Text(
-                    text = "Your Library",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 24.sp
-                )
-                Text(
-                    text = "Cached in Room Database for instant offline playback",
-                    color = ZestCyan,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { viewModel.navigateTo(Screen.Profile) }
+                ) {
+                    ArtistAvatar(
+                        name = currentUser?.fullName ?: "Z",
+                        avatarUrl = currentUser?.avatarUrl,
+                        size = 38.dp,
+                        borderColor = ZestBluePrimary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "My Library",
+                            color = ZestWhite,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp
+                        )
+                        Text(
+                            text = "Saved tracks, offline music & playlists",
+                            color = ZestTextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isOwnerOrAdmin) {
+                        IconButton(onClick = { viewModel.navigateTo(Screen.AdminDashboard) }) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = "Admin Dashboard",
+                                tint = ZestCyan,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                    if (isArtistOrAdmin) {
+                        IconButton(onClick = { viewModel.navigateTo(Screen.Insights) }) {
+                            Icon(
+                                imageVector = Icons.Default.BarChart,
+                                contentDescription = "Creator Insights",
+                                tint = ZestWhite,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = { viewModel.navigateTo(Screen.Downloads) }) {
+                        Icon(
+                            imageVector = Icons.Default.CloudDownload,
+                            contentDescription = "Offline Vault",
+                            tint = ZestWhite,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    IconButton(onClick = { viewModel.navigateTo(Screen.Settings) }) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = ZestWhite,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
             }
         }
 
-        // Tabs
+        // Quick Creator / Account Shortcuts
         item {
-            ScrollableTabRow(
-                selectedTabIndex = selectedTab,
-                edgePadding = 20.dp,
-                divider = {},
-                containerColor = Color.Transparent,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                tabs.forEachIndexed { idx, label ->
-                    Tab(
-                        selected = selectedTab == idx,
-                        onClick = { selectedTab = idx },
-                        text = {
-                            Text(
-                                text = label,
-                                fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selectedTab == idx) ZestCyan else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                Surface(
+                    color = ZestCharcoalCard,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.8.dp, ZestBorderSubtle),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { viewModel.navigateTo(Screen.Profile) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.AccountCircle, null, tint = ZestBluePrimary, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = currentUser?.fullName ?: "Sign In / Profile",
+                            color = ZestWhite,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    color = ZestCharcoalCard,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.8.dp, ZestBorderSubtle),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable {
+                            if (isArtistOrAdmin) viewModel.navigateTo(Screen.UploadMusic)
+                            else viewModel.navigateTo(Screen.CreatorEarnings())
                         }
-                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isArtistOrAdmin) Icons.Default.CloudUpload else Icons.Default.Payments,
+                            null,
+                            tint = ZestCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isArtistOrAdmin) "Upload Track" else "Creator Hub",
+                            color = ZestWhite,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
+        // Spotify-Style Pill Filter Tabs
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                tabs.forEachIndexed { idx, label ->
+                    val selected = selectedTab == idx
+                    Surface(
+                        color = if (selected) ZestBluePrimary else ZestCharcoalElevated,
+                        shape = RoundedCornerShape(50),
+                        border = if (selected) null else BorderStroke(0.8.dp, ZestBorderSubtle),
+                        modifier = Modifier.clickable { selectedTab = idx }
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) ZestWhite else ZestTextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
         }
 
         when (selectedTab) {
             0 -> {
-                // Liked Songs cached in Room
                 if (likedSongs.isEmpty()) {
                     item {
-                        GlassBox(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(32.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.FavoriteBorder,
-                                    contentDescription = null,
-                                    tint = ZestCyan,
-                                    modifier = Modifier.size(48.dp)
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = "No liked songs yet",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Tap the heart on any Malawian single to save it to your offline Room cache.",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                            }
-                        }
+                        LibraryEmptyState(
+                            icon = Icons.Default.FavoriteBorder,
+                            title = "No liked songs yet",
+                            subtitle = "Tap the heart on any track to keep it in your library."
+                        )
                     }
                 } else {
                     item {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Offline Cached Tracks",
+                                text = "Liked Tracks",
+                                color = ZestWhite,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = ZestGreen
+                                fontSize = 16.sp
                             )
                             Button(
                                 onClick = { viewModel.playSong(likedSongs.first()) },
                                 colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp)
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                modifier = Modifier.height(34.dp)
                             ) {
-                                Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.PlayArrow, null, tint = ZestWhite, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Play All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Play All", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ZestWhite)
                             }
                         }
                     }
 
-                    items(likedSongs) { song ->
-                        GlassBox(
+                    items(likedSongs, key = { it.id }) { song ->
+                        val isCurrent = currentSong?.id == song.id
+                        Surface(
+                            color = if (isCurrent) ZestBluePrimary.copy(alpha = 0.14f) else ZestCharcoalCard,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.8.dp, if (isCurrent) ZestBluePrimary.copy(alpha = 0.45f) else ZestBorderSubtle),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
                                 .clickable { viewModel.playSong(song) }
                         ) {
                             Row(
@@ -184,12 +312,14 @@ fun LibraryScreen(
                                     CoverArtwork(
                                         title = song.title,
                                         coverUrl = song.coverUrl,
-                                        size = 46.dp
+                                        size = 48.dp,
+                                        cornerRadius = 8.dp
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = song.title,
+                                            color = if (isCurrent) ZestCyan else ZestWhite,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 14.sp,
                                             maxLines = 1,
@@ -198,8 +328,10 @@ fun LibraryScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
                                                 text = song.artistName,
-                                                color = ZestCyan,
-                                                fontSize = 12.sp
+                                                color = ZestTextSecondary,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             VerifiedBadge(
                                                 isVerified = true,
@@ -209,8 +341,9 @@ fun LibraryScreen(
                                             )
                                             Text(
                                                 text = " • ${song.genre}",
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 11.sp
+                                                color = ZestTextTertiary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1
                                             )
                                         }
                                     }
@@ -221,15 +354,15 @@ fun LibraryScreen(
                                         Icon(
                                             imageVector = Icons.Default.Favorite,
                                             contentDescription = "Unlike",
-                                            tint = Color(0xFFEF4444),
+                                            tint = ZestBluePrimary,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
                                     IconButton(onClick = { viewModel.downloadSong(song) }) {
                                         Icon(
-                                            imageVector = if (song.isOfflineDownloaded) Icons.Default.CloudDone else Icons.Default.CloudDownload,
-                                            contentDescription = "Offline Cache",
-                                            tint = if (song.isOfflineDownloaded) ZestGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            imageVector = if (song.isOfflineDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                                            contentDescription = "Download",
+                                            tint = if (song.isOfflineDownloaded) ZestGreen else ZestTextSecondary,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -241,39 +374,37 @@ fun LibraryScreen(
             }
 
             1 -> {
-                // Offline Downloads
                 if (offlineDownloads.isEmpty()) {
                     item {
-                        GlassBox(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(32.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(Icons.Default.CloudDownload, null, tint = ZestCyan, modifier = Modifier.size(48.dp))
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text("No downloaded songs", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    "Download songs using the cloud download button to play without internet data.",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                            }
-                        }
+                        LibraryEmptyState(
+                            icon = Icons.Default.CloudDownload,
+                            title = "No offline tracks yet",
+                            subtitle = "Download any song to listen without internet data."
+                        )
                     }
                 } else {
-                    items(offlineDownloads) { dl ->
-                        GlassBox(
+                    items(offlineDownloads, key = { it.songId }) { dl ->
+                        val offlineSong = Song(
+                            id = dl.songId,
+                            title = dl.title,
+                            artistId = "offline",
+                            artistName = dl.artistName,
+                            coverUrl = dl.coverUrl,
+                            audioUrl = dl.localFilePath,
+                            isOfflineDownloaded = true,
+                            localFilePath = dl.localFilePath,
+                            genre = "Offline",
+                            approved = true
+                        )
+                        val isCurrent = currentSong?.id == dl.songId
+                        Surface(
+                            color = if (isCurrent) ZestBluePrimary.copy(alpha = 0.14f) else ZestCharcoalCard,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.8.dp, if (isCurrent) ZestBluePrimary.copy(alpha = 0.45f) else ZestBorderSubtle),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clickable { viewModel.playSong(offlineSong) }
                         ) {
                             Row(
                                 modifier = Modifier
@@ -286,20 +417,44 @@ fun LibraryScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    CoverArtwork(title = dl.title, coverUrl = dl.coverUrl, size = 44.dp)
+                                    CoverArtwork(title = dl.title, coverUrl = dl.coverUrl, size = 48.dp, cornerRadius = 8.dp)
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
-                                        Text(dl.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                         Text(
-                                            text = "${dl.artistName} • ${dl.fileSizeMb} MB",
+                                            text = dl.title,
+                                            color = if (isCurrent) ZestCyan else ZestWhite,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${dl.artistName} • %.1f MB • Offline".format(dl.fileSizeMb),
                                             fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = ZestGreen
                                         )
                                     }
                                 }
 
-                                IconButton(onClick = { viewModel.deleteDownload(dl.songId) }) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete Download", tint = Color(0xFFEF4444), modifier = Modifier.size(20.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = {
+                                        if (isCurrent) viewModel.togglePlayPause() else viewModel.playSong(offlineSong)
+                                    }) {
+                                        Icon(
+                                            imageVector = if (isCurrent && isPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
+                                            contentDescription = "Play Offline",
+                                            tint = ZestBluePrimary,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                    IconButton(onClick = { viewModel.deleteDownload(dl.songId) }) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Delete Download",
+                                            tint = ZestTextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -308,12 +463,14 @@ fun LibraryScreen(
             }
 
             2 -> {
-                // Playlists from Room
                 item {
-                    GlassBox(
+                    Surface(
+                        color = ZestCharcoalCard,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.8.dp, ZestBluePrimary.copy(alpha = 0.4f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                             .clickable { showCreatePlaylistDialog = true }
                     ) {
                         Row(
@@ -323,47 +480,41 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                color = ZestOrange.copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(8.dp),
+                                color = ZestBluePrimary.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.size(44.dp)
                             ) {
-                                Icon(Icons.Default.Add, null, tint = ZestOrange, modifier = Modifier.padding(10.dp))
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Add, null, tint = ZestBluePrimary, modifier = Modifier.size(22.dp))
+                                }
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
-                                Text("Create New Playlist", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text("Tap to curate your own Malawian tracklist", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Create New Playlist", color = ZestWhite, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("Organize your favorite Malawian tracks", fontSize = 11.sp, color = ZestTextSecondary)
                             }
                         }
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
 
                 if (userPlaylists.isEmpty()) {
                     item {
-                        GlassBox(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(Icons.Default.QueueMusic, null, tint = ZestCyan, modifier = Modifier.size(40.dp))
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text("No custom playlists yet", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("Create your first playlist to organize your favorite songs.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                        LibraryEmptyState(
+                            icon = Icons.Default.QueueMusic,
+                            title = "No custom playlists yet",
+                            subtitle = "Create a playlist above or add any track from the player."
+                        )
                     }
                 } else {
-                    items(userPlaylists) { pl ->
-                        GlassBox(
+                    items(userPlaylists, key = { it.id }) { pl ->
+                        Surface(
+                            color = ZestCharcoalCard,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.8.dp, ZestBorderSubtle),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -377,19 +528,21 @@ fun LibraryScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Surface(
-                                        color = ZestCyan.copy(alpha = 0.2f),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.size(44.dp)
+                                        color = ZestBlueDeep,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.size(46.dp)
                                     ) {
-                                        Icon(Icons.Default.QueueMusic, null, tint = ZestCyan, modifier = Modifier.padding(10.dp))
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.QueueMusic, null, tint = ZestCyan, modifier = Modifier.size(22.dp))
+                                        }
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
-                                        Text(pl.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Text(pl.title, color = ZestWhite, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                         Text(
                                             text = if (pl.description.isNotBlank()) "${pl.songCount} tracks • ${pl.description}" else "${pl.songCount} tracks",
                                             fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = ZestTextSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -400,8 +553,8 @@ fun LibraryScreen(
                                     Icon(
                                         imageVector = Icons.Default.DeleteOutline,
                                         contentDescription = "Delete Playlist",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = ZestTextSecondary,
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -409,6 +562,50 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LibraryEmptyState(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Surface(
+        color = ZestCharcoalCard,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.8.dp, ZestBorderSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = ZestBluePrimary,
+                modifier = Modifier.size(44.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = title,
+                color = ZestWhite,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = ZestTextSecondary,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

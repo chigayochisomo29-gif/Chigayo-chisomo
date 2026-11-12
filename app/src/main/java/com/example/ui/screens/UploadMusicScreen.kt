@@ -24,8 +24,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.data.model.AudioStorageValidator
+import com.example.data.model.UploadJobState
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.ZestAmber
 import com.example.ui.theme.ZestOrange
 import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
@@ -37,6 +40,8 @@ fun UploadMusicScreen(
     modifier: Modifier = Modifier
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
+    val activeUploadJob by viewModel.activeUploadJob.collectAsState()
+    val artistUploadJobs by viewModel.artistUploadJobs.collectAsState()
     val isOwner = viewModel.isPlatformOwner(currentUser)
     val isArtist = currentUser?.isArtist == true || isOwner
 
@@ -336,6 +341,55 @@ fun UploadMusicScreen(
                 }
             }
 
+            // Live Cloud Upload Progress Banner
+            activeUploadJob?.let { job ->
+                if (isUploading || (job.state != UploadJobState.COMPLETED && job.state != UploadJobState.FAILED)) {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = ElectricCyan.copy(alpha = 0.12f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${job.state.label}...",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = ElectricCyan
+                                )
+                                Text(
+                                    text = "${(job.progress * 100).toInt()}%",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { job.progress.coerceIn(0f, 1f) },
+                                color = ElectricCyan,
+                                trackColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Text(
+                                text = "Target bucket: ${job.audioBucket} • Path: ${job.audioObjectPath}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
             // Submit Button
             Button(
                 onClick = {
@@ -343,20 +397,23 @@ fun UploadMusicScreen(
                         viewModel.showToast("Please enter song title")
                         return@Button
                     }
+                    if (audioUriString.isNullOrBlank()) {
+                        viewModel.showToast("Please select a real audio file (MP3, WAV, M4A, AAC, OGG, FLAC).")
+                        return@Button
+                    }
                     if (coverUriString.isNullOrBlank()) {
                         viewModel.showToast("Song cover artwork is mandatory. Please select a cover.")
                         return@Button
                     }
                     isUploading = true
-                    val audioFinal = audioUriString ?: "https://audio.zestmedia.mw/stream/${System.currentTimeMillis()}.mp3"
-                    val coverFinal = coverUriString ?: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&q=80"
                     viewModel.uploadSong(
                         title = title.trim(),
                         genre = selectedGenre,
-                        audioPath = audioFinal,
-                        coverPath = coverFinal,
+                        releaseYear = releaseYear.trim().ifBlank { "2026" },
+                        audioPath = audioUriString!!,
+                        coverPath = coverUriString!!,
                         lyrics = lyrics.ifBlank { null }
-                    ) { success ->
+                    ) { success, _ ->
                         isUploading = false
                         if (success) {
                             viewModel.navigateTo(Screen.Home)
@@ -372,11 +429,121 @@ fun UploadMusicScreen(
                     .testTag("upload_submit_button")
             ) {
                 if (isUploading) {
-                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Uploading & Verifying...", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 14.sp)
                 } else {
                     Icon(Icons.Default.CloudUpload, contentDescription = null, tint = Color.White)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Publish to Zest Media Catalogue", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
+                    Text(
+                        text = if (isOwner) "Upload & Publish to Cloud Storage" else "Submit Upload for Approval",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+
+            // Upload Queue & Retry History
+            if (artistUploadJobs.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Cloud Upload Queue & Retry History (${artistUploadJobs.size})",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                artistUploadJobs.take(8).forEach { job ->
+                    val isFailed = job.state == UploadJobState.FAILED
+                    val isCompleted = job.state == UploadJobState.COMPLETED
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = when {
+                                isFailed -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                                isCompleted -> NeonEmerald.copy(alpha = 0.12f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = job.title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${job.audioFormat.uppercase()} • ${AudioStorageValidator.formatBytes(job.fileSizeBytes)} • Bucket: ${job.audioBucket}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = when {
+                                        isCompleted -> NeonEmerald.copy(alpha = 0.2f)
+                                        isFailed -> MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
+                                        else -> ZestAmber.copy(alpha = 0.2f)
+                                    }
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isCompleted && job.audioBucket == AudioStorageValidator.BUCKET_PRIVATE_UPLOADS -> "AWAITING APPROVAL"
+                                            isCompleted -> "PUBLISHED"
+                                            isFailed -> "FAILED (RETRYABLE)"
+                                            else -> job.state.name
+                                        },
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            isCompleted -> NeonEmerald
+                                            isFailed -> MaterialTheme.colorScheme.error
+                                            else -> ZestAmber
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            if (!job.errorMessage.isNullOrBlank()) {
+                                Text(
+                                    text = job.errorMessage,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+
+                            if (isFailed) {
+                                Button(
+                                    onClick = {
+                                        isUploading = true
+                                        viewModel.retryUploadJob(job.id) { _, _ ->
+                                            isUploading = false
+                                        }
+                                    },
+                                    enabled = !isUploading,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("retry_upload_${job.id}")
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry Upload (Attempt #${job.retryCount + 1})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

@@ -45,6 +45,7 @@ fun AdminDashboardScreen(
     val verificationRequests by viewModel.verificationRequests.collectAsState()
     val newsArticles by viewModel.newsArticles.collectAsState()
     val songs by viewModel.approvedSongs.collectAsState()
+    val pendingSongs by viewModel.pendingApprovalSongs.collectAsState()
     val artists by viewModel.artists.collectAsState()
     val userReports by viewModel.userReports.collectAsState()
     val withdrawalRequests by viewModel.allWithdrawalRequests.collectAsState()
@@ -63,7 +64,8 @@ fun AdminDashboardScreen(
         "Monetization & Safe Ads",
         "Artist Messaging & Insights",
         "Supabase Live",
-        "User Reports & Support"
+        "User Reports & Support",
+        "Cloud Storage"
     )
 
     Scaffold(
@@ -230,6 +232,22 @@ fun AdminDashboardScreen(
                                             )
                                         }
                                     }
+                                } else if (index == 2) {
+                                    if (pendingSongs.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = ZestAmber
+                                        ) {
+                                            Text(
+                                                text = "${pendingSongs.size}",
+                                                color = Color.Black,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                 } else if (index == 3) {
                                     val pendingPayouts = withdrawalRequests.count { it.status == WithdrawalStatus.PENDING }
                                     if (pendingPayouts > 0) {
@@ -323,6 +341,7 @@ fun AdminDashboardScreen(
                     onResolve = { viewModel.resolveReport(it) },
                     onDelete = { viewModel.deleteReport(it) }
                 )
+                10 -> StorageDashboardTab(viewModel = viewModel)
             }
         }
     }
@@ -662,8 +681,8 @@ private fun LiveAndSponsorNewsTab(
                             ) {
                                 Text(
                                     text = when {
-                                        isLive -> "🔴 LIVE NOW"
-                                        isSponsor -> "⭐ SPONSOR: ${item.sponsorName ?: "Partner"}"
+                                        isLive -> "LIVE NOW"
+                                        isSponsor -> "SPONSOR: ${item.sponsorName ?: "Partner"}"
                                         else -> item.category.uppercase()
                                     },
                                     color = Color.White,
@@ -764,13 +783,13 @@ private fun MonetizationAndSafeAdsTab(viewModel: ZestViewModel) {
                         Text("Strict Family-Safe Ad Policy: ENFORCED", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = NeonEmerald)
                     }
                     Text(
-                        text = "🚫 Adult, suggestive, sensual, dating, and gambling ads are 100% blocked on Zest Media.",
+                        text = "Adult, suggestive, sensual, dating, and gambling ads are 100% blocked on Zest Media.",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "✅ Allowed inventory: Verified Malawian mobile money (TNM Mpamba, Airtel Money), banking (National Bank, FDH), education, cultural arts, and beverages.",
+                        text = "Allowed inventory: Verified Malawian mobile money (TNM Mpamba, Airtel Money), banking (National Bank, FDH), education, cultural arts, and beverages.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -959,14 +978,20 @@ private fun SupabaseLiveTab(viewModel: ZestViewModel) {
 
 @Composable
 private fun MusicCatalogTab(viewModel: ZestViewModel, songs: List<Song>) {
+    val allSongs by viewModel.allSongsForAdmin.collectAsState()
+    val pendingSongs by viewModel.pendingApprovalSongs.collectAsState()
+    val displaySongs = if (allSongs.isNotEmpty()) allSongs else songs
+
     var songToDelete by remember { mutableStateOf<Song?>(null) }
+    var songToReject by remember { mutableStateOf<Song?>(null) }
+    var rejectReason by remember { mutableStateOf("") }
 
     if (songToDelete != null) {
         AlertDialog(
             onDismissRequest = { songToDelete = null },
             title = { Text("Delete Song from Platform", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Are you sure you want to permanently delete '${songToDelete?.title}' by ${songToDelete?.artistName}? This will remove it from all player queues, playlists, and catalogs.")
+                Text("Are you sure you want to permanently delete '${songToDelete?.title}' by ${songToDelete?.artistName}? This will remove it from Room, player queues, and Supabase Storage.")
             },
             confirmButton = {
                 Button(
@@ -985,26 +1010,149 @@ private fun MusicCatalogTab(viewModel: ZestViewModel, songs: List<Song>) {
         )
     }
 
+    if (songToReject != null) {
+        AlertDialog(
+            onDismissRequest = { songToReject = null },
+            title = { Text("Reject Submission", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Provide a reason for rejecting '${songToReject?.title}' (sent to the artist):")
+                    OutlinedTextField(
+                        value = rejectReason,
+                        onValueChange = { rejectReason = it },
+                        placeholder = { Text("e.g. Audio clipping or unverified ownership") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.rejectSong(songToReject!!.id, rejectReason)
+                        songToReject = null
+                        rejectReason = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                ) { Text("Reject Track", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { songToReject = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (pendingSongs.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = ZestAmber.copy(alpha = 0.14f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Pending Approval Queue (${pendingSongs.size})",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ZestAmber
+                        )
+                        Text(
+                            text = "Uploaded to 'private-uploads' bucket. Preview & approve to move tracks into the public 'music' bucket.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            items(pendingSongs, key = { "pending_${it.id}" }) { pending ->
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverArtwork(
+                                title = pending.title,
+                                coverUrl = pending.effectiveCoverUrl,
+                                size = 54.dp
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = pending.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${pending.artistName} • ${pending.genre} • ${pending.audioFormat.uppercase()} (${AudioStorageValidator.formatBytes(pending.fileSizeBytes)})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Bucket: ${pending.audioBucket} • ${pending.audioObjectPath}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ZestAmber
+                                )
+                            }
+                            IconButton(onClick = { viewModel.playSong(pending) }) {
+                                Icon(Icons.Default.PlayCircle, contentDescription = "Preview Audio", tint = ElectricCyan, modifier = Modifier.size(30.dp))
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { songToReject = pending },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Reject", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = { viewModel.approveAndPublishSong(pending.id) },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .testTag("approve_song_${pending.id}")
+                            ) {
+                                Icon(Icons.Default.Publish, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Approve & Publish", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Music Catalog & Moderation (${songs.size} Tracks)",
+                text = "Music Catalog & Cloud Storage (${displaySongs.size} Tracks)",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = "Every track has verified cover artwork. Platform administrators can permanently delete any song.",
+                text = "Published songs stream from 'music' bucket; unpublished uploads stay protected in 'private-uploads'.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(4.dp))
         }
 
-        items(songs, key = { it.id }) { song ->
+        items(displaySongs, key = { it.id }) { song ->
             Card(
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -1033,18 +1181,38 @@ private fun MusicCatalogTab(viewModel: ZestViewModel, songs: List<Song>) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = NeonEmerald.copy(alpha = 0.2f),
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(top = 4.dp)
                         ) {
-                            Text(
-                                text = "Cover Verified",
-                                color = NeonEmerald,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (song.isPublished) NeonEmerald.copy(alpha = 0.2f) else ZestAmber.copy(alpha = 0.2f)
+                            ) {
+                                Text(
+                                    text = "${song.publicationStatus.name} (${song.audioBucket})",
+                                    color = if (song.isPublished) NeonEmerald else ZestAmber,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (song.fileSizeBytes > 0L) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = ElectricCyan.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = "${song.audioFormat.uppercase()} • ${AudioStorageValidator.formatBytes(song.fileSizeBytes)}",
+                                        color = ElectricCyan,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
+                    }
+                    IconButton(onClick = { viewModel.playSong(song) }) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Play Song", tint = ElectricCyan)
                     }
                     IconButton(
                         onClick = { songToDelete = song }
@@ -1057,6 +1225,348 @@ private fun MusicCatalogTab(viewModel: ZestViewModel, songs: List<Song>) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StorageDashboardTab(viewModel: ZestViewModel) {
+    val summary by viewModel.storageDashboardSummary.collectAsState()
+    val isLoading by viewModel.isStorageLoading.collectAsState()
+    var showCleanupConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshStorageDashboard()
+    }
+
+    if (showCleanupConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCleanupConfirm = false },
+            title = { Text("Clean Up Orphaned Files", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Remove ${summary.orphanedFiles.size} unreferenced file(s) from Supabase Storage?\n\n" +
+                    "Safety Guarantee: Files referenced by any song, retryable upload job, or user/artist profile are strictly protected and will never be deleted."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.cleanupOrphanedStorageFiles()
+                        showCleanupConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+                ) {
+                    Text("Clean Up Safely", fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanupConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Cloud Storage Audit & Quota", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text(
+                        text = if (summary.isRemoteSynced) "Synced live with Supabase Storage buckets" else "Local audit (configure Supabase Anon Key for remote sync)",
+                        fontSize = 11.sp,
+                        color = if (summary.isRemoteSynced) NeonEmerald else ZestAmber
+                    )
+                }
+                OutlinedButton(
+                    onClick = { viewModel.refreshStorageDashboard() },
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh Storage", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Audit", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        // Quota Overview Card
+        item {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Total Storage Used", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(
+                            text = "${AudioStorageValidator.formatBytes(summary.totalStorageUsedBytes)} / ${AudioStorageValidator.formatBytes(summary.quotaBytes)}",
+                            fontWeight = FontWeight.Bold,
+                            color = ElectricCyan,
+                            fontSize = 13.sp
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { summary.quotaUsageRatio },
+                        color = if (summary.quotaUsageRatio > 0.85f) Color(0xFFEF4444) else ElectricCyan,
+                        trackColor = MaterialTheme.colorScheme.background,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Available Quota: ${AudioStorageValidator.formatBytes(summary.availableQuotaBytes)}",
+                            fontSize = 11.sp,
+                            color = NeonEmerald
+                        )
+                        Text(
+                            text = "Est. Monthly Cost: $%.2f (MK %,.0f)".format(summary.estimatedMonthlyCostUsd, summary.estimatedMonthlyCostMwk),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ZestGold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Key Storage Metrics Grid
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StorageStatCard(
+                    title = "Uploaded Songs",
+                    value = "${summary.totalUploadedSongs}",
+                    subtitle = "${summary.publishedSongsCount} Live • ${summary.pendingApprovalCount} Pending",
+                    accent = ElectricCyan,
+                    modifier = Modifier.weight(1f)
+                )
+                StorageStatCard(
+                    title = "Failed Uploads",
+                    value = "${summary.failedUploadsCount}",
+                    subtitle = "Retry queue items",
+                    accent = if (summary.failedUploadsCount > 0) Color(0xFFEF4444) else NeonEmerald,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StorageStatCard(
+                    title = "Audio Storage",
+                    value = AudioStorageValidator.formatBytes(summary.totalAudioStorageBytes),
+                    subtitle = "music + private-uploads",
+                    accent = ZestOrange,
+                    modifier = Modifier.weight(1f)
+                )
+                StorageStatCard(
+                    title = "Artwork Storage",
+                    value = AudioStorageValidator.formatBytes(summary.totalArtworkStorageBytes),
+                    subtitle = "Profiles: ${AudioStorageValidator.formatBytes(summary.totalProfileMediaBytes)}",
+                    accent = ZestAmber,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 4 Buckets Health Status
+        item {
+            Text("Supabase Storage Buckets (4)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+
+        items(summary.bucketStatuses, key = { it.bucketName }) { bucket ->
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(bucket.bucketName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (bucket.isPublic) NeonEmerald.copy(alpha = 0.18f) else ZestAmber.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = if (bucket.isPublic) "PUBLIC" else "PRIVATE",
+                                    color = if (bucket.isPublic) NeonEmerald else ZestAmber,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(bucket.statusNote, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(
+                        text = AudioStorageValidator.formatBytes(bucket.totalBytes),
+                        fontWeight = FontWeight.Bold,
+                        color = ElectricCyan,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        // Storage Usage Per Artist
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Storage Usage Per Artist (${summary.artistUsages.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+
+        items(summary.artistUsages, key = { it.artistId }) { artistUsage ->
+            Card(
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(artistUsage.artistName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            text = "${artistUsage.songCount} track(s) • Audio ${AudioStorageValidator.formatBytes(artistUsage.audioBytes)} • Art ${AudioStorageValidator.formatBytes(artistUsage.artworkBytes)}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = AudioStorageValidator.formatBytes(artistUsage.totalBytes),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = ElectricCyan
+                        )
+                        if (artistUsage.pendingApprovalCount > 0) {
+                            Text(
+                                text = "${artistUsage.pendingApprovalCount} pending",
+                                fontSize = 10.sp,
+                                color = ZestAmber,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Orphaned Files & Safe Cleanup
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Orphaned Storage Files (${summary.orphanedFiles.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                if (summary.orphanedFiles.isNotEmpty()) {
+                    Button(
+                        onClick = { showCleanupConfirm = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Clean Up Safely", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (summary.orphanedFiles.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = NeonEmerald.copy(alpha = 0.1f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Verified, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "No orphaned files detected. Every cloud storage object is safely linked to an active song, job, or profile.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        } else {
+            items(summary.orphanedFiles, key = { it.fullKey }) { orphan ->
+                Card(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(orphan.objectPath, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            Text("Bucket: ${orphan.bucket}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(AudioStorageValidator.formatBytes(orphan.sizeBytes), fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ZestOrange)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorageStatCard(
+    title: String,
+    value: String,
+    subtitle: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = accent)
+            Text(subtitle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -1394,7 +1904,7 @@ private fun ArtistMonetizationManagementTab(viewModel: ZestViewModel) {
                                 Column(modifier = Modifier.padding(8.dp)) {
                                     Text("Followers", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text("%,d / 20k".format(app.followersCount), fontWeight = FontWeight.Bold, fontSize = 12.sp, color = if (followersOk) NeonEmerald else Color(0xFFEF4444))
-                                    Text(if (followersOk) "✓ Qualified" else "✗ Ineligible", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (followersOk) NeonEmerald else Color(0xFFEF4444))
+                                    Text(if (followersOk) "Qualified" else "Ineligible", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (followersOk) NeonEmerald else Color(0xFFEF4444))
                                 }
                             }
 
@@ -1406,7 +1916,7 @@ private fun ArtistMonetizationManagementTab(viewModel: ZestViewModel) {
                                 Column(modifier = Modifier.padding(8.dp)) {
                                     Text("Total Listeners", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text("%,d / 800k".format(app.totalListeners), fontWeight = FontWeight.Bold, fontSize = 12.sp, color = if (listenersOk) NeonEmerald else Color(0xFFEF4444))
-                                    Text(if (listenersOk) "✓ Qualified" else "✗ Ineligible", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (listenersOk) NeonEmerald else Color(0xFFEF4444))
+                                    Text(if (listenersOk) "Qualified" else "Ineligible", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (listenersOk) NeonEmerald else Color(0xFFEF4444))
                                 }
                             }
                         }
@@ -1800,7 +2310,7 @@ private fun ArtistMessagingTab(viewModel: ZestViewModel) {
                             Spacer(modifier = Modifier.width(1.dp))
                         }
                         Text(
-                            if (msg.isRead) "✓ Read by artist" else "✉ Unread",
+                            if (msg.isRead) "Read by artist" else "Unread",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (msg.isRead) NeonEmerald else ZestOrange
                         )

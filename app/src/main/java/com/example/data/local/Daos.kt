@@ -5,11 +5,26 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SongDao {
-    @Query("SELECT * FROM cached_songs WHERE approved = 1 ORDER BY playsCount DESC")
+    @Query("SELECT * FROM cached_songs WHERE approved = 1 AND publicationStatus = 'PUBLISHED' ORDER BY playsCount DESC")
     fun getAllApprovedSongs(): Flow<List<SongEntity>>
 
-    @Query("SELECT * FROM cached_songs WHERE approved = 1 ORDER BY playsCount DESC")
+    @Query("SELECT * FROM cached_songs WHERE approved = 1 AND publicationStatus = 'PUBLISHED' ORDER BY playsCount DESC")
     suspend fun getApprovedSongsList(): List<SongEntity>
+
+    @Query("SELECT * FROM cached_songs ORDER BY uploadDate DESC")
+    fun getAllSongsForAdmin(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM cached_songs ORDER BY uploadDate DESC")
+    suspend fun getAllSongsList(): List<SongEntity>
+
+    @Query("SELECT * FROM cached_songs WHERE approvalStatus = 'PENDING' ORDER BY uploadDate DESC")
+    fun getPendingApprovalSongs(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM cached_songs WHERE artistId = :artistId ORDER BY uploadDate DESC")
+    fun getSongsForArtist(artistId: String): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM cached_songs WHERE artistId = :artistId AND contentHash = :contentHash AND contentHash != '' LIMIT 1")
+    suspend fun findSongByContentHash(artistId: String, contentHash: String): SongEntity?
 
     @Query("SELECT * FROM cached_songs WHERE id = :songId LIMIT 1")
     suspend fun getSongById(songId: String): SongEntity?
@@ -40,7 +55,27 @@ interface SongDao {
     @Query("UPDATE cached_songs SET isOfflineDownloaded = :isDownloaded, localFilePath = :filePath WHERE id = :songId")
     suspend fun updateDownloadStatus(songId: String, isDownloaded: Boolean, filePath: String?)
 
-    @Query("SELECT * FROM cached_songs WHERE title LIKE '%' || :query || '%' OR artistName LIKE '%' || :query || '%' OR genre LIKE '%' || :query || '%'")
+    @Query("""
+        UPDATE cached_songs
+        SET audioBucket = :audioBucket,
+            audioObjectPath = :audioObjectPath,
+            audioUrl = :audioUrl,
+            approvalStatus = :approvalStatus,
+            publicationStatus = :publicationStatus,
+            approved = :approved
+        WHERE id = :songId
+    """)
+    suspend fun updateApprovalAndStorage(
+        songId: String,
+        audioBucket: String,
+        audioObjectPath: String,
+        audioUrl: String,
+        approvalStatus: String,
+        publicationStatus: String,
+        approved: Boolean
+    )
+
+    @Query("SELECT * FROM cached_songs WHERE (approved = 1 AND publicationStatus = 'PUBLISHED') AND (title LIKE '%' || :query || '%' OR artistName LIKE '%' || :query || '%' OR genre LIKE '%' || :query || '%')")
     fun searchSongs(query: String): Flow<List<SongEntity>>
 
     @Query("DELETE FROM cached_songs WHERE id = :songId")
@@ -368,5 +403,29 @@ interface ListeningHistoryDao {
         LIMIT 20
     """)
     fun getRecentlyPlayedSongs(userId: String): Flow<List<SongEntity>>
+}
+
+@Dao
+interface UploadJobDao {
+    @Query("SELECT * FROM upload_jobs ORDER BY updatedAt DESC")
+    fun getAllJobs(): Flow<List<UploadJobEntity>>
+
+    @Query("SELECT * FROM upload_jobs ORDER BY updatedAt DESC")
+    suspend fun getAllJobsList(): List<UploadJobEntity>
+
+    @Query("SELECT * FROM upload_jobs WHERE artistId = :artistId ORDER BY updatedAt DESC")
+    fun getJobsForArtist(artistId: String): Flow<List<UploadJobEntity>>
+
+    @Query("SELECT * FROM upload_jobs WHERE id = :jobId LIMIT 1")
+    suspend fun getJobById(jobId: String): UploadJobEntity?
+
+    @Query("SELECT * FROM upload_jobs WHERE artistId = :artistId AND contentHash = :contentHash AND contentHash != '' LIMIT 1")
+    suspend fun findJobByHash(artistId: String, contentHash: String): UploadJobEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertJob(job: UploadJobEntity)
+
+    @Query("DELETE FROM upload_jobs WHERE id = :jobId")
+    suspend fun deleteJob(jobId: String)
 }
 

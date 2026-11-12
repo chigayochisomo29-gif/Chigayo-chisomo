@@ -20,6 +20,10 @@ import com.example.data.model.PayoutDestination
 import com.example.data.model.PayoutStatus
 import com.example.data.model.SongComment
 import com.example.data.model.Playlist
+import com.example.data.model.ApprovalStatus
+import com.example.data.model.PublicationStatus
+import com.example.data.model.UploadJob
+import com.example.data.model.UploadJobState
 
 @Entity(tableName = "cached_songs")
 data class SongEntity(
@@ -41,6 +45,17 @@ data class SongEntity(
     val approved: Boolean = true,
     val isFeatured: Boolean = false,
     val lyrics: String? = null,
+    val audioBucket: String = "music",
+    val audioObjectPath: String = "",
+    val artworkBucket: String = "artwork",
+    val artworkObjectPath: String = "",
+    val fileSizeBytes: Long = 0L,
+    val artworkSizeBytes: Long = 0L,
+    val audioFormat: String = "mp3",
+    val uploadDate: Long = System.currentTimeMillis(),
+    val approvalStatus: String = ApprovalStatus.APPROVED.name,
+    val publicationStatus: String = PublicationStatus.PUBLISHED.name,
+    val contentHash: String = "",
     val cachedAt: Long = System.currentTimeMillis()
 ) {
     fun toSong(): Song = Song(
@@ -61,7 +76,18 @@ data class SongEntity(
         releaseYear = releaseYear,
         approved = approved,
         isFeatured = isFeatured,
-        lyrics = lyrics
+        lyrics = lyrics,
+        audioBucket = audioBucket,
+        audioObjectPath = audioObjectPath,
+        artworkBucket = artworkBucket,
+        artworkObjectPath = artworkObjectPath,
+        fileSizeBytes = fileSizeBytes,
+        artworkSizeBytes = artworkSizeBytes,
+        audioFormat = audioFormat,
+        uploadDate = uploadDate,
+        approvalStatus = runCatching { ApprovalStatus.valueOf(approvalStatus) }.getOrDefault(if (approved) ApprovalStatus.APPROVED else ApprovalStatus.PENDING),
+        publicationStatus = runCatching { PublicationStatus.valueOf(publicationStatus) }.getOrDefault(if (approved) PublicationStatus.PUBLISHED else PublicationStatus.UNPUBLISHED),
+        contentHash = contentHash
     )
 
     companion object {
@@ -83,7 +109,18 @@ data class SongEntity(
             releaseYear = song.releaseYear,
             approved = song.approved,
             isFeatured = song.isFeatured,
-            lyrics = song.lyrics
+            lyrics = song.lyrics,
+            audioBucket = song.audioBucket,
+            audioObjectPath = song.audioObjectPath,
+            artworkBucket = song.artworkBucket,
+            artworkObjectPath = song.artworkObjectPath,
+            fileSizeBytes = song.fileSizeBytes,
+            artworkSizeBytes = song.artworkSizeBytes,
+            audioFormat = song.audioFormat,
+            uploadDate = song.uploadDate,
+            approvalStatus = song.approvalStatus.name,
+            publicationStatus = song.publicationStatus.name,
+            contentHash = song.contentHash
         )
     }
 }
@@ -631,3 +668,92 @@ data class UserListeningHistoryEntity(
     val playedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "upload_jobs",
+    indices = [Index(value = ["artistId"]), Index(value = ["contentHash"])]
+)
+data class UploadJobEntity(
+    @PrimaryKey val id: String,
+    val songId: String,
+    val artistId: String,
+    val artistName: String,
+    val title: String,
+    val genre: String,
+    val releaseYear: String = "2026",
+    val lyrics: String? = null,
+    val stagedAudioPath: String,
+    val stagedArtworkPath: String?,
+    val audioBucket: String,
+    val audioObjectPath: String,
+    val artworkBucket: String = "artwork",
+    val artworkObjectPath: String = "",
+    val fileSizeBytes: Long = 0L,
+    val artworkSizeBytes: Long = 0L,
+    val audioFormat: String = "mp3",
+    val durationSeconds: Int = 0,
+    val contentHash: String = "",
+    val state: String = UploadJobState.QUEUED.name,
+    val progress: Float = 0f,
+    val errorMessage: String? = null,
+    val retryCount: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    fun toModel(): UploadJob = UploadJob(
+        id = id,
+        songId = songId,
+        artistId = artistId,
+        artistName = artistName,
+        title = title,
+        genre = genre,
+        releaseYear = releaseYear,
+        lyrics = lyrics,
+        stagedAudioPath = stagedAudioPath,
+        stagedArtworkPath = stagedArtworkPath,
+        audioBucket = audioBucket,
+        audioObjectPath = audioObjectPath,
+        artworkBucket = artworkBucket,
+        artworkObjectPath = artworkObjectPath,
+        fileSizeBytes = fileSizeBytes,
+        artworkSizeBytes = artworkSizeBytes,
+        audioFormat = audioFormat,
+        durationSeconds = durationSeconds,
+        contentHash = contentHash,
+        state = runCatching { UploadJobState.valueOf(state) }.getOrDefault(UploadJobState.FAILED),
+        progress = progress,
+        errorMessage = errorMessage,
+        retryCount = retryCount,
+        createdAt = createdAt,
+        updatedAt = updatedAt
+    )
+
+    companion object {
+        fun fromModel(model: UploadJob): UploadJobEntity = UploadJobEntity(
+            id = model.id,
+            songId = model.songId,
+            artistId = model.artistId,
+            artistName = model.artistName,
+            title = model.title,
+            genre = model.genre,
+            releaseYear = model.releaseYear,
+            lyrics = model.lyrics,
+            stagedAudioPath = model.stagedAudioPath,
+            stagedArtworkPath = model.stagedArtworkPath,
+            audioBucket = model.audioBucket,
+            audioObjectPath = model.audioObjectPath,
+            artworkBucket = model.artworkBucket,
+            artworkObjectPath = model.artworkObjectPath,
+            fileSizeBytes = model.fileSizeBytes,
+            artworkSizeBytes = model.artworkSizeBytes,
+            audioFormat = model.audioFormat,
+            durationSeconds = model.durationSeconds,
+            contentHash = model.contentHash,
+            state = model.state.name,
+            progress = model.progress,
+            errorMessage = model.errorMessage,
+            retryCount = model.retryCount,
+            createdAt = model.createdAt,
+            updatedAt = model.updatedAt
+        )
+    }
+}

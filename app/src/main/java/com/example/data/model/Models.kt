@@ -67,6 +67,29 @@ data class Artist(
     val isFeatured: Boolean = false
 )
 
+enum class ApprovalStatus {
+    PENDING,
+    APPROVED,
+    REJECTED
+}
+
+enum class PublicationStatus {
+    UNPUBLISHED,
+    PUBLISHED,
+    ARCHIVED
+}
+
+enum class UploadJobState(val label: String) {
+    QUEUED("Queued"),
+    VALIDATING("Validating Audio & Hash"),
+    UPLOADING_ARTWORK("Uploading Cover Artwork"),
+    UPLOADING_AUDIO("Uploading Audio File"),
+    VERIFYING("Verifying Cloud Storage Object"),
+    SAVING_METADATA("Saving Song Record"),
+    COMPLETED("Uploaded & Verified"),
+    FAILED("Upload Failed — Retry Available")
+}
+
 data class Song(
     val id: String,
     val title: String,
@@ -85,7 +108,18 @@ data class Song(
     val releaseYear: String = "2026",
     val approved: Boolean = true,
     val isFeatured: Boolean = false,
-    val lyrics: String? = null
+    val lyrics: String? = null,
+    val audioBucket: String = "music",
+    val audioObjectPath: String = "",
+    val artworkBucket: String = "artwork",
+    val artworkObjectPath: String = "",
+    val fileSizeBytes: Long = 0L,
+    val artworkSizeBytes: Long = 0L,
+    val audioFormat: String = "mp3",
+    val uploadDate: Long = System.currentTimeMillis(),
+    val approvalStatus: ApprovalStatus = if (approved) ApprovalStatus.APPROVED else ApprovalStatus.PENDING,
+    val publicationStatus: PublicationStatus = if (approved) PublicationStatus.PUBLISHED else PublicationStatus.UNPUBLISHED,
+    val contentHash: String = ""
 ) {
     val effectiveCoverUrl: String
         get() = coverUrl?.takeIf { it.isNotBlank() }
@@ -95,7 +129,199 @@ data class Song(
         get() = listOf(genre, "Malawi", releaseYear)
 
     val createdAt: Long
-        get() = id.hashCode().toLong()
+        get() = uploadDate
+
+    val isPublished: Boolean
+        get() = approvalStatus == ApprovalStatus.APPROVED && publicationStatus == PublicationStatus.PUBLISHED
+
+    val isCloudStored: Boolean
+        get() = audioObjectPath.isNotBlank() && (audioBucket == "music" || audioBucket == "private-uploads")
+}
+
+data class UploadJob(
+    val id: String,
+    val songId: String,
+    val artistId: String,
+    val artistName: String,
+    val title: String,
+    val genre: String,
+    val releaseYear: String = "2026",
+    val lyrics: String? = null,
+    val stagedAudioPath: String,
+    val stagedArtworkPath: String?,
+    val audioBucket: String,
+    val audioObjectPath: String,
+    val artworkBucket: String = "artwork",
+    val artworkObjectPath: String = "",
+    val fileSizeBytes: Long = 0L,
+    val artworkSizeBytes: Long = 0L,
+    val audioFormat: String = "mp3",
+    val durationSeconds: Int = 0,
+    val contentHash: String = "",
+    val state: UploadJobState = UploadJobState.QUEUED,
+    val progress: Float = 0f,
+    val errorMessage: String? = null,
+    val retryCount: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class StorageBucketStatus(
+    val bucketName: String,
+    val isPublic: Boolean,
+    val existsRemotely: Boolean,
+    val objectCount: Int,
+    val totalBytes: Long,
+    val statusNote: String
+)
+
+data class StorageObjectRecord(
+    val bucket: String,
+    val objectPath: String,
+    val sizeBytes: Long,
+    val mimeType: String = "",
+    val updatedAt: String = ""
+) {
+    val fullKey: String get() = "$bucket/$objectPath"
+}
+
+data class ArtistStorageUsage(
+    val artistId: String,
+    val artistName: String,
+    val songCount: Int,
+    val audioBytes: Long,
+    val artworkBytes: Long,
+    val pendingApprovalCount: Int
+) {
+    val totalBytes: Long get() = audioBytes + artworkBytes
+}
+
+data class StorageDashboardSummary(
+    val totalStorageUsedBytes: Long = 0L,
+    val quotaBytes: Long = 1024L * 1024L * 1024L, // 1 GB Supabase Free Tier baseline
+    val totalUploadedSongs: Int = 0,
+    val publishedSongsCount: Int = 0,
+    val pendingApprovalCount: Int = 0,
+    val totalAudioStorageBytes: Long = 0L,
+    val totalArtworkStorageBytes: Long = 0L,
+    val totalProfileMediaBytes: Long = 0L,
+    val failedUploadsCount: Int = 0,
+    val orphanedFiles: List<StorageObjectRecord> = emptyList(),
+    val bucketStatuses: List<StorageBucketStatus> = emptyList(),
+    val artistUsages: List<ArtistStorageUsage> = emptyList(),
+    val estimatedMonthlyCostUsd: Double = 0.0,
+    val estimatedMonthlyCostMwk: Double = 0.0,
+    val isRemoteSynced: Boolean = false,
+    val lastAuditedAt: Long = System.currentTimeMillis()
+) {
+    val availableQuotaBytes: Long
+        get() = (quotaBytes - totalStorageUsedBytes).coerceAtLeast(0L)
+
+    val quotaUsageRatio: Float
+        get() = if (quotaBytes > 0L) (totalStorageUsedBytes.toFloat() / quotaBytes.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+object AudioStorageValidator {
+    const val BUCKET_MUSIC = "music"
+    const val BUCKET_ARTWORK = "artwork"
+    const val BUCKET_ARTIST_PROFILES = "artist-profiles"
+    const val BUCKET_PRIVATE_UPLOADS = "private-uploads"
+
+    const val MAX_AUDIO_SIZE_BYTES = 100L * 1024L * 1024L // 100 MB
+    const val MAX_ARTWORK_SIZE_BYTES = 10L * 1024L * 1024L // 10 MB
+    const val BUNDLED_DEMO_COUNT = 11
+
+    val SUPPORTED_AUDIO_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac")
+    val SUPPORTED_ARTWORK_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+
+    fun resolveAudioExtension(fileNameOrMime: String?): String? {
+        val lower = fileNameOrMime?.lowercase()?.trim().orEmpty()
+        return when {
+            lower.endsWith(".mp3") || lower == "audio/mpeg" || lower == "audio/mp3" -> "mp3"
+            lower.endsWith(".wav") || lower == "audio/wav" || lower == "audio/x-wav" -> "wav"
+            lower.endsWith(".m4a") || lower == "audio/mp4" || lower == "audio/m4a" || lower == "audio/x-m4a" -> "m4a"
+            lower.endsWith(".aac") || lower == "audio/aac" -> "aac"
+            lower.endsWith(".ogg") || lower == "audio/ogg" || lower == "application/ogg" -> "ogg"
+            lower.endsWith(".flac") || lower == "audio/flac" || lower == "audio/x-flac" -> "flac"
+            else -> null
+        }
+    }
+
+    fun audioMimeTypeForExtension(ext: String): String = when (ext.lowercase()) {
+        "mp3" -> "audio/mpeg"
+        "wav" -> "audio/wav"
+        "m4a" -> "audio/mp4"
+        "aac" -> "audio/aac"
+        "ogg" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        else -> "audio/mpeg"
+    }
+
+    fun resolveArtworkExtension(fileNameOrMime: String?): String {
+        val lower = fileNameOrMime?.lowercase()?.trim().orEmpty()
+        return when {
+            lower.endsWith(".png") || lower == "image/png" -> "png"
+            lower.endsWith(".webp") || lower == "image/webp" -> "webp"
+            else -> "jpg"
+        }
+    }
+
+    fun sanitizePathSegment(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return cleaned.ifBlank { "unknown" }
+    }
+
+    fun buildAudioObjectPath(artistId: String, songId: String, ext: String): String {
+        val safeArtist = sanitizePathSegment(artistId)
+        val safeSong = sanitizePathSegment(songId)
+        val safeExt = ext.lowercase().takeIf { it in SUPPORTED_AUDIO_EXTENSIONS } ?: "mp3"
+        return "$safeArtist/$safeSong.$safeExt"
+    }
+
+    fun buildArtworkObjectPath(artistId: String, songId: String, ext: String = "jpg"): String {
+        val safeArtist = sanitizePathSegment(artistId)
+        val safeSong = sanitizePathSegment(songId)
+        val safeExt = ext.lowercase().takeIf { it in SUPPORTED_ARTWORK_EXTENSIONS } ?: "jpg"
+        return "$safeArtist/${safeSong}_cover.$safeExt"
+    }
+
+    fun buildProfileImageObjectPath(userId: String, kind: String, timestamp: Long, ext: String = "jpg"): String {
+        val safeUser = sanitizePathSegment(userId)
+        val safeKind = if (kind.equals("cover", ignoreCase = true)) "cover" else "avatar"
+        val safeExt = ext.lowercase().takeIf { it in SUPPORTED_ARTWORK_EXTENSIONS } ?: "jpg"
+        return "$safeUser/${safeKind}_$timestamp.$safeExt"
+    }
+
+    fun isBundledCatalogTrackId(songId: String): Boolean {
+        if (!songId.startsWith("s_")) return false
+        val num = songId.removePrefix("s_").toIntOrNull() ?: return false
+        return num in 1..BUNDLED_DEMO_COUNT
+    }
+
+    fun calculateMonthlyCostUsd(totalBytes: Long, quotaBytes: Long = 1024L * 1024L * 1024L): Double {
+        if (totalBytes <= quotaBytes) return 0.0
+        val overageGb = (totalBytes - quotaBytes) / (1024.0 * 1024.0 * 1024.0)
+        return overageGb * 0.021 // Supabase Storage overage $0.021 per GB/month
+    }
+
+    fun filterSafeOrphans(
+        remoteObjects: List<StorageObjectRecord>,
+        referencedFullKeys: Set<String>
+    ): List<StorageObjectRecord> {
+        return remoteObjects.filter { obj ->
+            obj.fullKey !in referencedFullKeys && obj.objectPath !in referencedFullKeys
+        }
+    }
+
+    fun formatBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return "%.1f KB".format(kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return "%.2f MB".format(mb)
+        val gb = mb / 1024.0
+        return "%.2f GB".format(gb)
+    }
 }
 
 data class Album(

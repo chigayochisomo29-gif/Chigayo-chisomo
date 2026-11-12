@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,8 +26,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.components.PersistentBottomSheetPlayer
 import com.example.ui.components.SleepTimerDialog
 import com.example.ui.screens.*
-import com.example.ui.theme.ZestMediaTheme
-import com.example.ui.theme.ZestOrange
+import com.example.ui.theme.*
 import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
 import kotlinx.coroutines.delay
@@ -83,9 +83,9 @@ class MainActivity : ComponentActivity() {
                     .fillMaxSize()
                     .testTag("main_activity_scaffold"),
                 bottomBar = {
-                    // Show bottom navigation bar only for top-level screens
+                    // Show clean 5-tab bottom navigation bar on top-level tabs
                     val isBottomBarVisible = when (currentScreen) {
-                        Screen.Home, Screen.Search, Screen.Library, Screen.Insights, Screen.Profile -> true
+                        Screen.Home, Screen.Charts, Screen.Search, Screen.Feed, Screen.Library -> true
                         else -> false
                     }
 
@@ -94,83 +94,53 @@ class MainActivity : ComponentActivity() {
                         PersistentBottomSheetPlayer(viewModel = viewModel)
 
                         if (isBottomBarVisible) {
+                            HorizontalDivider(color = ZestBorderSubtle, thickness = 0.6.dp)
                             NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                containerColor = if (isDarkTheme) ZestCharcoalNav else MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp,
                                 modifier = Modifier.testTag("main_navigation_bar")
                             ) {
+                                val navColors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = ZestBluePrimary,
+                                    selectedTextColor = ZestWhite,
+                                    unselectedIconColor = ZestTextSecondary,
+                                    unselectedTextColor = ZestTextSecondary,
+                                    indicatorColor = ZestBluePrimary.copy(alpha = 0.18f)
+                                )
                                 NavigationBarItem(
                                     selected = currentScreen == Screen.Home,
                                     onClick = { viewModel.navigateTo(Screen.Home) },
-                                    icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                                    label = { Text("Home", fontSize = 11.sp) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = ZestOrange,
-                                        selectedTextColor = ZestOrange,
-                                        indicatorColor = ZestOrange.copy(alpha = 0.15f)
-                                    )
+                                    icon = { Icon(Icons.Default.Explore, contentDescription = "Discover") },
+                                    label = { Text("Discover", fontSize = 10.sp, maxLines = 1) },
+                                    colors = navColors
+                                )
+                                NavigationBarItem(
+                                    selected = currentScreen == Screen.Charts,
+                                    onClick = { viewModel.navigateTo(Screen.Charts) },
+                                    icon = { Icon(Icons.AutoMirrored.Filled.TrendingUp, contentDescription = "Charts") },
+                                    label = { Text("Charts", fontSize = 10.sp, maxLines = 1) },
+                                    colors = navColors
                                 )
                                 NavigationBarItem(
                                     selected = currentScreen == Screen.Search,
                                     onClick = { viewModel.navigateTo(Screen.Search) },
                                     icon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                                    label = { Text("Search", fontSize = 11.sp) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = ZestOrange,
-                                        selectedTextColor = ZestOrange,
-                                        indicatorColor = ZestOrange.copy(alpha = 0.15f)
-                                    )
+                                    label = { Text("Search", fontSize = 10.sp, maxLines = 1) },
+                                    colors = navColors
+                                )
+                                NavigationBarItem(
+                                    selected = currentScreen == Screen.Feed,
+                                    onClick = { viewModel.navigateTo(Screen.Feed) },
+                                    icon = { Icon(Icons.Default.DynamicFeed, contentDescription = "Feed") },
+                                    label = { Text("Feed", fontSize = 10.sp, maxLines = 1) },
+                                    colors = navColors
                                 )
                                 NavigationBarItem(
                                     selected = currentScreen == Screen.Library,
                                     onClick = { viewModel.navigateTo(Screen.Library) },
-                                    icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "Library") },
-                                    label = { Text("Library", fontSize = 11.sp) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = ZestOrange,
-                                        selectedTextColor = ZestOrange,
-                                        indicatorColor = ZestOrange.copy(alpha = 0.15f)
-                                    )
-                                )
-                                // Role-specific Insights tab:
-                                // Admin: Admin Insights
-                                // Artist: My Insights
-                                // Listener: Excluded from navigation
-                                if (isOwner) {
-                                    NavigationBarItem(
-                                        selected = currentScreen == Screen.Insights,
-                                        onClick = { viewModel.navigateTo(Screen.Insights) },
-                                        icon = { Icon(Icons.Default.QueryStats, contentDescription = "Admin Insights") },
-                                        label = { Text("Admin Insights", fontSize = 10.sp, maxLines = 1) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = ZestOrange,
-                                            selectedTextColor = ZestOrange,
-                                            indicatorColor = ZestOrange.copy(alpha = 0.15f)
-                                        )
-                                    )
-                                } else if (isArtist) {
-                                    NavigationBarItem(
-                                        selected = currentScreen == Screen.Insights,
-                                        onClick = { viewModel.navigateTo(Screen.Insights) },
-                                        icon = { Icon(Icons.Default.Analytics, contentDescription = "My Insights") },
-                                        label = { Text("My Insights", fontSize = 11.sp, maxLines = 1) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = ZestOrange,
-                                            selectedTextColor = ZestOrange,
-                                            indicatorColor = ZestOrange.copy(alpha = 0.15f)
-                                        )
-                                    )
-                                }
-
-                                NavigationBarItem(
-                                    selected = currentScreen == Screen.Profile,
-                                    onClick = { viewModel.navigateTo(Screen.Profile) },
-                                    icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
-                                    label = { Text("Profile", fontSize = 12.sp) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = ZestOrange,
-                                        selectedTextColor = ZestOrange,
-                                        indicatorColor = ZestOrange.copy(alpha = 0.15f)
-                                    )
+                                    icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "My Library") },
+                                    label = { Text("My Library", fontSize = 10.sp, maxLines = 1) },
+                                    colors = navColors
                                 )
                             }
                         }
@@ -185,7 +155,9 @@ class MainActivity : ComponentActivity() {
                         // Main Screen Routing
                         when (val screen = currentScreen) {
                             is Screen.Home -> HomeScreen(viewModel = viewModel)
+                            is Screen.Charts -> ChartsScreen(viewModel = viewModel)
                             is Screen.Search -> SearchScreen(viewModel = viewModel)
+                            is Screen.Feed -> FeedScreen(viewModel = viewModel)
                             is Screen.Library -> LibraryScreen(viewModel = viewModel)
                             is Screen.Insights -> InsightsScreen(viewModel = viewModel)
                             is Screen.Profile -> UserProfileScreen(viewModel = viewModel)

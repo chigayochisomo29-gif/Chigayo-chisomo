@@ -188,7 +188,7 @@ private fun ListenerAccountPanel(
                     color = if (listenerSettings.isVipSubscriptionActive) NeonEmerald.copy(alpha = 0.2f) else ZestGold.copy(alpha = 0.2f)
                 ) {
                     Text(
-                        text = if (listenerSettings.isVipSubscriptionActive) "★ Zest VIP Ad-Free Pass Active" else "Standard Free Tier Listener",
+                        text = if (listenerSettings.isVipSubscriptionActive) "Zest VIP Ad-Free Pass Active" else "Standard Free Tier Listener",
                         color = if (listenerSettings.isVipSubscriptionActive) NeonEmerald else ZestGold,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1262,7 +1262,7 @@ fun ArtistMonetizationApplicationDialog(
             ) {
                 Surface(shape = RoundedCornerShape(8.dp), color = NeonEmerald.copy(alpha = 0.15f)) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text("Verified Eligibility Confirmed ✓", color = NeonEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Verified Eligibility Confirmed", color = NeonEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         Text(
                             "• Genuine Followers: %,d (min 20,000)\n• Genuine Listeners: %,d (min 800,000)".format(followersCount, totalListeners),
                             fontSize = 11.sp,

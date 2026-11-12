@@ -97,24 +97,23 @@ fun AnimatedSplashScreen(
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF034078),
-                        Color(0xFF001F54),
-                        Color(0xFF0A1128)
+                        ZestBlueDeep,
+                        ZestBlack,
+                        ZestBlack
                     ),
-                    radius = 1200f
+                    radius = 1100f
                 )
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
-                // Tap to skip
                 onSplashFinished()
             }
             .testTag("animated_splash_screen"),
         contentAlignment = Alignment.Center
     ) {
-        // Ambient background glow circle
+        // Ambient Zest Blue glow circle
         Box(
             modifier = Modifier
                 .size(280.dp)
@@ -123,8 +122,8 @@ fun AnimatedSplashScreen(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            ZestCyan.copy(alpha = 0.18f),
-                            ZestOrange.copy(alpha = 0.08f),
+                            ZestBluePrimary.copy(alpha = 0.22f),
+                            ZestCyan.copy(alpha = 0.08f),
                             Color.Transparent
                         )
                     )
@@ -135,17 +134,17 @@ fun AnimatedSplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Official Zest Logo with spring scale and alpha
+            // Official Zest Media Malawi Logo
             Box(
                 modifier = Modifier
                     .scale(logoScale.value)
                     .alpha(logoAlpha.value),
                 contentAlignment = Alignment.Center
             ) {
-                ZestBrandLogo(size = 96.dp)
+                ZestBrandLogo(size = 112.dp)
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
             // Animated "Zest Media" Title
             Row(
@@ -156,44 +155,40 @@ fun AnimatedSplashScreen(
             ) {
                 Text(
                     text = "Zest",
-                    fontSize = 38.sp,
+                    fontSize = 36.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = ZestCyan,
+                    color = ZestWhite,
                     letterSpacing = letterSpacingAnim.value.sp
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Media",
-                    fontSize = 38.sp,
+                    fontSize = 36.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = ZestOrange,
+                    color = ZestBluePrimary,
                     letterSpacing = letterSpacingAnim.value.sp
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // "MALAWI" Badge with flag accent
+            // Clean "MALAWI" Origin Pill (no emojis)
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White.copy(alpha = 0.10f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, ZestCyan.copy(alpha = 0.35f)),
+                color = ZestCharcoalElevated,
+                border = androidx.compose.foundation.BorderStroke(1.dp, ZestBluePrimary.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .alpha(textAlpha.value)
                     .offset(y = (textOffsetY.value * 0.5f).dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "🇲🇼 MALAWI",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        letterSpacing = 2.5.sp
-                    )
-                }
+                Text(
+                    text = "MALAWI",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = ZestCyan,
+                    letterSpacing = 3.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(28.dp))
@@ -204,10 +199,10 @@ fun AnimatedSplashScreen(
                 contentAlignment = Alignment.Center
             ) {
                 EqualizerWaveAnimation(
-                    color = ZestCyan,
+                    color = ZestBluePrimary,
                     modifier = Modifier
                         .width(120.dp)
-                        .height(28.dp)
+                        .height(26.dp)
                 )
             }
 
@@ -218,17 +213,17 @@ fun AnimatedSplashScreen(
                 text = "Made in Malawi. Heard Everywhere.",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f),
-                letterSpacing = 0.5.sp,
+                color = ZestTextSecondary,
+                letterSpacing = 0.4.sp,
                 modifier = Modifier.alpha(subtitleAlpha.value)
             )
         }
 
         // Tap to skip hint at bottom
         Text(
-            text = "Tap to enter",
+            text = "Tap anywhere to continue",
             fontSize = 11.sp,
-            color = Color.White.copy(alpha = 0.4f),
+            color = ZestTextTertiary,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 36.dp)
@@ -270,8 +265,8 @@ fun EqualizerWaveAnimation(
     ) {
         barHeights.forEachIndexed { index, anim ->
             val barColor = when (index % 3) {
-                0 -> ZestCyan
-                1 -> ZestOrange
+                0 -> ZestBluePrimary
+                1 -> ZestCyan
                 else -> Color.White
             }
             Box(
