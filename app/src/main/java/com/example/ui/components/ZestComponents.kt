@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -7,8 +9,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -20,15 +25,20 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.data.model.PayoutDestination
 import com.example.data.model.SleepTimerDuration
+import com.example.data.model.User
+import com.example.data.paychangu.PayChanguConfig
 import com.example.ui.theme.*
 import com.example.viewmodel.ZestViewModel
 
@@ -222,187 +232,45 @@ fun VerifiedBadge(
 }
 
 /**
- * Verification subscription modal with TNM Mpamba & Airtel Money payment details and proof submission
+ * Verification subscription modal with PayChangu instant Mobile Money / Checkout + manual transfer fallback
  */
 @Composable
 fun VerificationSubscriptionDialog(
     viewModel: ZestViewModel,
     onDismiss: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
-    var selectedMethod by remember { mutableStateOf("TNM Mpamba (0888817296)") }
-    var senderPhone by remember { mutableStateOf("") }
-    var senderName by remember { mutableStateOf("") }
-    var transactionRef by remember { mutableStateOf("") }
-    var proofNote by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Verified, null, tint = ZestCyan)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Get Blue Verification Badge", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            }
+    val user by viewModel.currentUser.collectAsState()
+    VerificationSubscriptionDialog(
+        user = user,
+        onDismiss = onDismiss,
+        onSubmitProof = { method, phone, name, ref, note ->
+            viewModel.submitVerificationRequest(method, phone, name, ref, note)
+            onDismiss()
         },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Surface(
-                    color = ZestCyan.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Subscription Fee:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            Text("MK 3,000", color = ZestGreen, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "Artists must subscribe to get the blue verification badge. Pay using either local wallet below:",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Payment Wallet 1: TNM Mpamba
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("TNM Mpamba", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ZestAmber)
-                            Text("0888817296", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        Button(
-                            onClick = {
-                                clipboard.setText(AnnotatedString("0888817296"))
-                                viewModel.showToast("Copied 0888817296 to clipboard")
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.height(28.dp)
-                        ) {
-                            Text("Copy", fontSize = 10.sp)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Payment Wallet 2: Airtel Money
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Airtel Money", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFFEF4444))
-                            Text("0990832409", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        Button(
-                            onClick = {
-                                clipboard.setText(AnnotatedString("0990832409"))
-                                viewModel.showToast("Copied 0990832409 to clipboard")
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.height(28.dp)
-                        ) {
-                            Text("Copy", fontSize = 10.sp)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Submit Payment Proof:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-
-                OutlinedTextField(
-                    value = senderPhone,
-                    onValueChange = { senderPhone = it },
-                    label = { Text("Your Phone (Sent From)", fontSize = 11.sp) },
-                    placeholder = { Text("e.g. 0888123456") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                OutlinedTextField(
-                    value = transactionRef,
-                    onValueChange = { transactionRef = it },
-                    label = { Text("SMS Transaction Reference / ID", fontSize = 11.sp) },
-                    placeholder = { Text("e.g. MP260819114 or AM260481928") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                OutlinedTextField(
-                    value = senderName,
-                    onValueChange = { senderName = it },
-                    label = { Text("Sender Name / Artist Name", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (senderPhone.isBlank() || transactionRef.isBlank()) {
-                        viewModel.showToast("Please provide sender phone and transaction reference")
-                        return@Button
-                    }
-                    viewModel.submitVerificationRequest(
-                        paymentMethod = selectedMethod,
-                        senderPhone = senderPhone,
-                        senderName = senderName,
-                        transactionRef = transactionRef,
-                        proofNote = proofNote
-                    )
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
-            ) {
-                Text("Submit Payment Proof", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        viewModel = viewModel
     )
 }
 
 @Composable
 fun VerificationSubscriptionDialog(
-    user: com.example.data.model.User? = null,
+    user: User? = null,
     onDismiss: () -> Unit,
-    onSubmitProof: (paymentMethod: String, senderPhone: String, senderName: String, transactionRef: String, proofNote: String) -> Unit
+    onSubmitProof: (paymentMethod: String, senderPhone: String, senderName: String, transactionRef: String, proofNote: String) -> Unit,
+    viewModel: ZestViewModel? = null
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var paymentTab by remember { mutableStateOf(if (viewModel != null) 0 else 1) } // 0 = PayChangu, 1 = Manual Proof
+
+    // PayChangu state
+    var directProvider by remember { mutableStateOf(PayoutDestination.AIRTEL_MONEY) }
+    var payChanguMobile by remember { mutableStateOf("") }
+    var activePayChanguRef by remember { mutableStateOf<String?>(null) }
+    var activeRefIsDirect by remember { mutableStateOf(false) }
+    var payChanguStatusMessage by remember { mutableStateOf<String?>(null) }
+    var isPayChanguBusy by remember { mutableStateOf(false) }
+
+    // Manual proof fallback state
     var selectedMethod by remember { mutableStateOf("TNM Mpamba (0888817296)") }
     var senderPhone by remember { mutableStateOf("") }
     var senderName by remember { mutableStateOf(user?.fullName ?: "") }
@@ -419,7 +287,11 @@ fun VerificationSubscriptionDialog(
             }
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Surface(
                     color = ZestCyan.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(10.dp),
@@ -436,124 +308,360 @@ fun VerificationSubscriptionDialog(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            "Artists must subscribe to get the blue verification badge. Pay using either local wallet below:",
+                            "Pay instantly via PayChangu (Airtel Money, TNM Mpamba, or Card) or submit manual proof.",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Payment Wallet 1: TNM Mpamba
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                if (viewModel != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column {
-                            Text("TNM Mpamba", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ZestAmber)
-                            Text("0888817296", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        Button(
-                            onClick = {
-                                clipboard.setText(AnnotatedString("0888817296"))
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.height(28.dp)
-                        ) {
-                            Text("Copy", fontSize = 10.sp)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Payment Wallet 2: Airtel Money
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Airtel Money", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFFEF4444))
-                            Text("0990832409", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        Button(
-                            onClick = {
-                                clipboard.setText(AnnotatedString("0990832409"))
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.height(28.dp)
-                        ) {
-                            Text("Copy", fontSize = 10.sp)
-                        }
+                        FilterChip(
+                            selected = paymentTab == 0,
+                            onClick = { paymentTab = 0 },
+                            label = { Text("PayChangu Instant", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tab_paychangu_instant")
+                        )
+                        FilterChip(
+                            selected = paymentTab == 1,
+                            onClick = { paymentTab = 1 },
+                            label = { Text("Manual Reference", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tab_manual_proof")
+                        )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                Text("Submit Payment Proof:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Spacer(modifier = Modifier.height(6.dp))
 
-                OutlinedTextField(
-                    value = senderPhone,
-                    onValueChange = { senderPhone = it },
-                    label = { Text("Your Phone (Sent From)", fontSize = 11.sp) },
-                    placeholder = { Text("e.g. 0888123456") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (paymentTab == 0 && viewModel != null) {
+                    Surface(
+                        color = if (PayChanguConfig.isConfigured) NeonEmerald.copy(alpha = 0.12f) else ZestAmber.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = PayChanguConfig.environmentLabel,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (PayChanguConfig.isConfigured) NeonEmerald else ZestAmber
+                            )
+                            Text(
+                                text = "MK 3,000 MWK",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ZestCyan
+                            )
+                        }
+                    }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                OutlinedTextField(
-                    value = transactionRef,
-                    onValueChange = { transactionRef = it },
-                    label = { Text("SMS Transaction Reference / ID", fontSize = 11.sp) },
-                    placeholder = { Text("e.g. MP260819114 or AM260481928") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                    Text("1. Direct Mobile Money Push", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = if (directProvider == PayoutDestination.AIRTEL_MONEY) Color(0xFFEF4444).copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, if (directProvider == PayoutDestination.AIRTEL_MONEY) Color(0xFFEF4444) else Color.Transparent),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { directProvider = PayoutDestination.AIRTEL_MONEY }
+                        ) {
+                            Text(
+                                text = "Airtel Money",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFFEF4444),
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp)
+                            )
+                        }
+                        Surface(
+                            color = if (directProvider == PayoutDestination.TNM_MPAMBA) ElectricCyan.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, if (directProvider == PayoutDestination.TNM_MPAMBA) ElectricCyan else Color.Transparent),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { directProvider = PayoutDestination.TNM_MPAMBA }
+                        ) {
+                            Text(
+                                text = "TNM Mpamba",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = ElectricCyan,
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp)
+                            )
+                        }
+                    }
 
-                OutlinedTextField(
-                    value = senderName,
-                    onValueChange = { senderName = it },
-                    label = { Text("Sender Name / Artist Name", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    OutlinedTextField(
+                        value = payChanguMobile,
+                        onValueChange = { payChanguMobile = it },
+                        label = { Text("${directProvider.displayName} Phone", fontSize = 11.sp) },
+                        placeholder = {
+                            Text(if (directProvider == PayoutDestination.AIRTEL_MONEY) "099XXXXXXX" else "088XXXXXXX")
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Button(
+                        enabled = !isPayChanguBusy && payChanguMobile.isNotBlank(),
+                        onClick = {
+                            isPayChanguBusy = true
+                            payChanguStatusMessage = "Sending PayChangu Mobile Money prompt..."
+                            viewModel.initiatePayChanguDirectVerificationCharge(
+                                provider = directProvider,
+                                mobile = payChanguMobile
+                            ) { ok, chargeId, msg ->
+                                isPayChanguBusy = false
+                                payChanguStatusMessage = msg
+                                if (ok && !chargeId.isNullOrBlank()) {
+                                    activePayChanguRef = chargeId
+                                    activeRefIsDirect = true
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("paychangu_direct_charge_btn")
+                    ) {
+                        Text("Send MK 3,000 Mobile Prompt", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text("2. Hosted PayChangu Checkout (Card / Bank / Wallet)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    OutlinedButton(
+                        enabled = !isPayChanguBusy,
+                        onClick = {
+                            isPayChanguBusy = true
+                            payChanguStatusMessage = "Creating PayChangu checkout session..."
+                            viewModel.startPayChanguVerificationCheckout { ok, checkoutUrl, refOrErr ->
+                                isPayChanguBusy = false
+                                if (ok && !checkoutUrl.isNullOrBlank()) {
+                                    activePayChanguRef = refOrErr
+                                    activeRefIsDirect = false
+                                    payChanguStatusMessage = "Checkout ready ($refOrErr). Complete payment in browser, then tap Verify Payment."
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(checkoutUrl))
+                                        context.startActivity(intent)
+                                    }.onFailure {
+                                        payChanguStatusMessage = "Open checkout URL: $checkoutUrl"
+                                    }
+                                } else {
+                                    payChanguStatusMessage = refOrErr ?: "Checkout initialization failed."
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("paychangu_checkout_btn")
+                    ) {
+                        Icon(Icons.Default.OpenInBrowser, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Pay MK 3,000 via PayChangu Checkout", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    if (!activePayChanguRef.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "Transaction Ref: ${activePayChanguRef}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = ZestCyan
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Button(
+                                    enabled = !isPayChanguBusy,
+                                    onClick = {
+                                        val ref = activePayChanguRef ?: return@Button
+                                        isPayChanguBusy = true
+                                        payChanguStatusMessage = "Verifying with PayChangu..."
+                                        viewModel.verifyPayChanguVerificationPayment(
+                                            referenceId = ref,
+                                            isDirectCharge = activeRefIsDirect,
+                                            paymentMethodLabel = if (activeRefIsDirect) directProvider.displayName else "PayChangu Checkout",
+                                            senderPhone = payChanguMobile
+                                        ) { verified, msg ->
+                                            isPayChanguBusy = false
+                                            payChanguStatusMessage = msg
+                                            if (verified) onDismiss()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("paychangu_verify_btn")
+                                ) {
+                                    Text("Verify Payment & Activate Badge", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    if (payChanguStatusMessage != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = payChanguStatusMessage!!,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    // Payment Wallet 1: TNM Mpamba
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedMethod = "TNM Mpamba (0888817296)" }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("TNM Mpamba", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ZestAmber)
+                                Text("0888817296", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString("0888817296"))
+                                    viewModel?.showToast("Copied 0888817296 to clipboard")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Text("Copy", fontSize = 10.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Payment Wallet 2: Airtel Money
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedMethod = "Airtel Money (0990832409)" }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Airtel Money", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFFEF4444))
+                                Text("0990832409", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString("0990832409"))
+                                    viewModel?.showToast("Copied 0990832409 to clipboard")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Text("Copy", fontSize = 10.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("Submit Payment Proof:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    OutlinedTextField(
+                        value = senderPhone,
+                        onValueChange = { senderPhone = it },
+                        label = { Text("Your Phone (Sent From)", fontSize = 11.sp) },
+                        placeholder = { Text("e.g. 0888123456") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    OutlinedTextField(
+                        value = transactionRef,
+                        onValueChange = { transactionRef = it },
+                        label = { Text("SMS Transaction Reference / ID", fontSize = 11.sp) },
+                        placeholder = { Text("e.g. MP260819114 or AM260481928") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    OutlinedTextField(
+                        value = senderName,
+                        onValueChange = { senderName = it },
+                        label = { Text("Sender Name / Artist Name", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    if (senderPhone.isNotBlank() && transactionRef.isNotBlank()) {
-                        onSubmitProof(selectedMethod, senderPhone, senderName, transactionRef, proofNote)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
-            ) {
-                Text("Submit Payment Proof", fontWeight = FontWeight.Bold)
+            if (paymentTab == 1 || viewModel == null) {
+                Button(
+                    onClick = {
+                        if (senderPhone.isNotBlank() && transactionRef.isNotBlank()) {
+                            onSubmitProof(selectedMethod, senderPhone, senderName, transactionRef, proofNote)
+                        } else {
+                            viewModel?.showToast("Please provide sender phone and transaction reference")
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary)
+                ) {
+                    Text("Submit Payment Proof", fontWeight = FontWeight.Bold)
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

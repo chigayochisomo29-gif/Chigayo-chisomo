@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.*
 import com.example.data.model.*
+import com.example.data.paychangu.PayChanguConfig
 import com.example.data.repository.ZestMediaRepository
 import com.example.data.supabase.SupabaseConfig
 import com.example.player.AudioPlayerManager
@@ -236,7 +237,12 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             )
             if (result.isSuccess) {
                 val tx = result.getOrThrow()
-                showToast("Withdrawal initiated! Ref: ${tx.providerRef}. MK %,.2f via ${provider.displayName} pending gateway verification.".format(tx.netAmountMwk))
+                val toastText = if (tx.status == com.example.data.model.PayoutStatus.SUCCESSFUL) {
+                    "Disbursed MK %,.2f via ${provider.displayName} (${PayChanguConfig.environmentLabel})! Ref: ${tx.providerRef}".format(tx.netAmountMwk)
+                } else {
+                    "Withdrawal initiated via PayChangu! Ref: ${tx.providerRef}. MK %,.2f via ${provider.displayName} processing.".format(tx.netAmountMwk)
+                }
+                showToast(toastText)
                 onSuccess(tx)
             } else {
                 showToast("Withdrawal failed: ${result.exceptionOrNull()?.message}")
@@ -256,6 +262,156 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else {
                 showToast("Settlement failed: ${result.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun testPayChanguConnection(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        viewModelScope.launch {
+            val res = repository.testPayChanguConnection()
+            if (res.isSuccess) {
+                val msg = res.getOrThrow()
+                showToast(msg)
+                onResult(true, msg)
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "PayChangu connection check failed."
+                showToast(err)
+                onResult(false, err)
+            }
+        }
+    }
+
+    fun startPayChanguVerificationCheckout(
+        onResult: (Boolean, String?, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val user = currentUser.value
+            val res = repository.startPayChanguCheckout(
+                amountMwk = 3000.0,
+                email = user?.email ?: "artist@zestmedia.mw",
+                fullName = user?.fullName ?: "Malawian Artist",
+                title = "Zest Media Verification",
+                description = "Official Artist Blue Verification Badge (MK 3,000)"
+            )
+            if (res.isSuccess) {
+                val checkout = res.getOrThrow()
+                showToast("PayChangu checkout ready (${checkout.txRef}). Complete payment and verify.")
+                onResult(true, checkout.checkoutUrl, checkout.txRef)
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Unable to start PayChangu checkout."
+                showToast(err)
+                onResult(false, null, err)
+            }
+        }
+    }
+
+    fun initiatePayChanguDirectVerificationCharge(
+        provider: PayoutDestination,
+        mobile: String,
+        onResult: (Boolean, String?, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val user = currentUser.value
+            val res = repository.initiatePayChanguDirectCharge(
+                provider = provider,
+                mobile = mobile,
+                amountMwk = 3000.0,
+                email = user?.email ?: "artist@zestmedia.mw",
+                fullName = user?.fullName ?: "Malawian Artist"
+            )
+            if (res.isSuccess) {
+                val tx = res.getOrThrow()
+                showToast(tx.message)
+                onResult(true, tx.referenceId, tx.message)
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Mobile Money prompt failed."
+                showToast(err)
+                onResult(false, null, err)
+            }
+        }
+    }
+
+    fun verifyPayChanguVerificationPayment(
+        referenceId: String,
+        isDirectCharge: Boolean,
+        paymentMethodLabel: String = "PayChangu Gateway",
+        senderPhone: String = "",
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = if (isDirectCharge) {
+                repository.verifyPayChanguDirectCharge(referenceId)
+            } else {
+                repository.verifyPayChanguPayment(referenceId)
+            }
+            if (res.isFailure) {
+                val err = res.exceptionOrNull()?.message ?: "PayChangu verification failed."
+                showToast(err)
+                onResult(false, err)
+                return@launch
+            }
+            val tx = res.getOrThrow()
+            val normalized = tx.status.lowercase()
+            if (normalized == "success" || normalized == "successful" || normalized == "completed") {
+                val curr = currentUser.value
+                val artistName = curr?.fullName ?: "Verified Artist"
+                if (curr != null) {
+                    repository.updateLocalUser(curr.copy(isVerified = true))
+                }
+                repository.setArtistVerified(artistName, true)
+                val approvedReq = VerificationRequest(
+                    id = "vr_pc_" + System.currentTimeMillis(),
+                    userId = curr?.id ?: "u_${System.currentTimeMillis()}",
+                    artistName = artistName,
+                    email = curr?.email ?: "artist@zestmedia.mw",
+                    paymentMethod = "$paymentMethodLabel (${PayChanguConfig.environmentLabel})",
+                    senderPhone = senderPhone.ifBlank { "PayChangu Checkout" },
+                    senderName = artistName,
+                    transactionRef = tx.referenceId,
+                    amountKwk = 3000,
+                    proofNote = "Verified automatically via PayChangu: ${tx.message}",
+                    submittedAt = "Today",
+                    status = VerificationStatus.APPROVED
+                )
+                _verificationRequests.update { listOf(approvedReq) + it }
+                showToast("Payment verified! Blue verification badge is now active.")
+                onResult(true, "Payment verified (${tx.referenceId}). Blue badge activated.")
+            } else {
+                val statusMsg = "PayChangu status: ${tx.status}. Please approve the prompt or finish checkout, then tap Verify again."
+                showToast(statusMsg)
+                onResult(false, statusMsg)
+            }
+        }
+    }
+
+    fun verifyAndSettlePayChanguPayout(tx: WithdrawalTransaction) {
+        viewModelScope.launch {
+            val res = repository.verifyPayChanguDirectCharge(tx.providerRef)
+            val fallbackRes = if (res.isFailure) repository.verifyPayChanguPayment(tx.providerRef) else res
+            if (fallbackRes.isFailure) {
+                showToast("Gateway check failed: ${fallbackRes.exceptionOrNull()?.message}")
+                return@launch
+            }
+            val gatewayTx = fallbackRes.getOrThrow()
+            val normalized = gatewayTx.status.lowercase()
+            when (normalized) {
+                "success", "successful", "completed" -> {
+                    settlePayout(
+                        txId = tx.id,
+                        isApproved = true,
+                        adminNote = "Verified by PayChangu (${gatewayTx.referenceId}): ${gatewayTx.message}"
+                    )
+                }
+                "failed", "cancelled", "declined" -> {
+                    settlePayout(
+                        txId = tx.id,
+                        isApproved = false,
+                        adminNote = "PayChangu status '${gatewayTx.status}': ${gatewayTx.message}"
+                    )
+                }
+                else -> {
+                    showToast("PayChangu status for ${tx.providerRef}: ${gatewayTx.status}")
+                }
             }
         }
     }

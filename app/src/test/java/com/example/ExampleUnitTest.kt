@@ -4,6 +4,8 @@ import com.example.data.model.AudioModEffect
 import com.example.data.model.AudioStorageValidator
 import com.example.data.model.PayoutDestination
 import com.example.data.model.StorageObjectRecord
+import com.example.data.paychangu.PayChanguOperator
+import com.example.data.paychangu.PayChanguOperatorMatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -127,5 +129,29 @@ class ExampleUnitTest {
         assertEquals(0.0, AudioStorageValidator.calculateMonthlyCostUsd(500L * 1024L * 1024L), 0.0001)
         val twoGb = 2L * 1024L * 1024L * 1024L
         assertEquals(0.021, AudioStorageValidator.calculateMonthlyCostUsd(twoGb), 0.0001)
+    }
+
+    @Test
+    fun testPayChanguOperatorMatcherAndPhoneFormatting() {
+        assertEquals("0990832409", PayChanguOperatorMatcher.formatMalawiPhone("0990832409"))
+        assertEquals("0888817296", PayChanguOperatorMatcher.formatMalawiPhone("+265 888-817-296"))
+        assertEquals("0981234567", PayChanguOperatorMatcher.formatMalawiPhone("265981234567"))
+        assertEquals("0991234567", PayChanguOperatorMatcher.formatMalawiPhone("991234567"))
+
+        val operators = listOf(
+            PayChanguOperator(refId = "20be6c20-adb2-4788-bd45-2e6b05f11234", name = "Airtel Money", shortCode = "airtel"),
+            PayChanguOperator(refId = "27494cb5-ba9e-437f-a114-4e7a7686bcea", name = "TNM Mpamba", shortCode = "tnm")
+        )
+        assertEquals(
+            "20be6c20-adb2-4788-bd45-2e6b05f11234",
+            PayChanguOperatorMatcher.matchOperatorRefId(operators, PayoutDestination.AIRTEL_MONEY)
+        )
+        assertEquals(
+            "27494cb5-ba9e-437f-a114-4e7a7686bcea",
+            PayChanguOperatorMatcher.matchOperatorRefId(operators, PayoutDestination.TNM_MPAMBA)
+        )
+        assertNull(
+            PayChanguOperatorMatcher.matchOperatorRefId(emptyList(), PayoutDestination.AIRTEL_MONEY)
+        )
     }
 }

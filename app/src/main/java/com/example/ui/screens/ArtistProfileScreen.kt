@@ -86,7 +86,8 @@ fun ArtistProfileScreen(
             onSubmitProof = { method, phone, name, ref, note ->
                 viewModel.submitVerificationRequest(method, phone, name, ref, note)
                 showVerificationModal = false
-            }
+            },
+            viewModel = viewModel
         )
     }
 

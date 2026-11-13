@@ -408,7 +408,8 @@ private fun ArtistAccountPanel(
             onSubmitProof = { method, phone, name, ref, note ->
                 viewModel.submitVerificationRequest(method, phone, name, ref, note)
                 showVerificationDialog = false
-            }
+            },
+            viewModel = viewModel
         )
     }
 

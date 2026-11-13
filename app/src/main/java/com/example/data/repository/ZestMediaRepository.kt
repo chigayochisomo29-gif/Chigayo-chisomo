@@ -7,6 +7,10 @@ import android.os.Environment
 import android.provider.OpenableColumns
 import com.example.data.local.*
 import com.example.data.model.*
+import com.example.data.paychangu.PayChanguCheckoutResult
+import com.example.data.paychangu.PayChanguClient
+import com.example.data.paychangu.PayChanguConfig
+import com.example.data.paychangu.PayChanguTransactionResult
 import com.example.data.session.SessionManager
 import com.example.data.supabase.SupabaseClient
 import com.example.data.supabase.SupabaseConfig
@@ -45,6 +49,7 @@ class ZestMediaRepository(
     val sessionManager = SessionManager(context)
     val supabaseClient = SupabaseClient()
     val storageClient = SupabaseStorageClient()
+    val payChanguClient = PayChanguClient()
 
     private val _activeUploadJob = MutableStateFlow<UploadJob?>(null)
     val activeUploadJob: StateFlow<UploadJob?> = _activeUploadJob.asStateFlow()
@@ -1683,12 +1688,59 @@ class ZestMediaRepository(
         }
 
         val txId = "tx_" + System.currentTimeMillis()
-        val providerPrefix = if (provider == PayoutDestination.AIRTEL_MONEY) "AM-MW" else "MP-MW"
-        val providerRef = "$providerPrefix-${System.currentTimeMillis().toString().takeLast(8)}"
+        val providerPrefix = if (provider == PayoutDestination.AIRTEL_MONEY) "PC-AM" else "PC-MP"
+        val chargeId = "$providerPrefix-${System.currentTimeMillis()}"
         val idempotencyKey = "IDEMP_${System.currentTimeMillis()}_${(1000..9999).random()}"
 
-        // Safe financial gateway flow: Never simulate instantaneous fake success.
-        // Payout starts as PENDING until verified by the telecom/payment gateway callback.
+        if (!PayChanguConfig.isConfigured) {
+            return@withContext Result.failure(
+                IllegalStateException("PayChangu API keys are not set. Add PAYCHANGU_PUBLIC_KEY and PAYCHANGU_SECRET_KEY in the AI Studio Secrets panel.")
+            )
+        }
+
+        val nameParts = ownerName.trim().split(" ").filter { it.isNotBlank() }
+        val firstName = nameParts.firstOrNull() ?: "Zest"
+        val lastName = nameParts.drop(1).joinToString(" ").ifBlank { "Creator" }
+
+        val pcResult = payChanguClient.initiateMobileMoneyPayout(
+            provider = provider,
+            mobile = cleanPhone,
+            amountMwk = netAmount,
+            chargeId = chargeId,
+            email = currentUser.value?.email ?: "payouts@zestmedia.mw",
+            firstName = firstName,
+            lastName = lastName
+        )
+
+        if (pcResult.isFailure) {
+            return@withContext Result.failure(
+                pcResult.exceptionOrNull() ?: Exception("PayChangu disbursement request failed.")
+            )
+        }
+
+        val gatewayTx = pcResult.getOrThrow()
+        val isImmediateSuccess = gatewayTx.status.equals("successful", ignoreCase = true) ||
+            gatewayTx.status.equals("success", ignoreCase = true)
+
+        val finalStatus = if (isImmediateSuccess) PayoutStatus.SUCCESSFUL else PayoutStatus.PROCESSING
+        val now = System.currentTimeMillis()
+
+        if (isImmediateSuccess) {
+            if (walletType == "PLATFORM") {
+                platformWalletDao.recordPlatformWithdrawal(amountMwk)
+            } else {
+                val mon = monetizationDao.getArtistMonetizationSync(ownerId)
+                if (mon != null) {
+                    monetizationDao.upsertArtistMonetization(
+                        mon.copy(
+                            availableBalanceMwk = (mon.availableBalanceMwk - amountMwk).coerceAtLeast(0.0),
+                            totalWithdrawnMwk = mon.totalWithdrawnMwk + amountMwk
+                        )
+                    )
+                }
+            }
+        }
+
         val txEntity = WithdrawalTransactionEntity(
             id = txId,
             walletType = walletType,
@@ -1699,19 +1751,77 @@ class ZestMediaRepository(
             amountMwk = amountMwk,
             feeMwk = fee,
             netAmountMwk = netAmount,
-            status = PayoutStatus.PROCESSING.name,
-            providerRef = providerRef,
+            status = finalStatus.name,
+            providerRef = gatewayTx.referenceId,
             idempotencyKey = idempotencyKey,
-            notes = "Transfer initiated to ${provider.displayName} ($cleanPhone). Provider Ref: $providerRef. Pending merchant gateway settlement callback.",
-            isSandboxMode = false,
-            createdAt = System.currentTimeMillis(),
-            completedAt = null
+            notes = "PayChangu (${PayChanguConfig.environmentLabel}): ${gatewayTx.message}. Ref: ${gatewayTx.referenceId}",
+            isSandboxMode = PayChanguConfig.isTestMode,
+            createdAt = now,
+            completedAt = if (isImmediateSuccess) now else null
         )
         withdrawalDao.insertTransaction(txEntity)
 
-        // Return the pending transaction (balance is deducted only upon verified settlement callback)
         Result.success(txEntity.toModel())
     }
+
+    suspend fun testPayChanguConnection(): Result<String> {
+        if (!PayChanguConfig.isConfigured) {
+            return Result.failure(
+                IllegalStateException("PayChangu keys missing. Configure PAYCHANGU_PUBLIC_KEY and PAYCHANGU_SECRET_KEY in the AI Studio Secrets panel.")
+            )
+        }
+        val res = payChanguClient.fetchMobileMoneyOperators()
+        return res.map { ops ->
+            val names = ops.joinToString(", ") { it.name.ifBlank { it.shortCode } }
+            "Connected to ${PayChanguConfig.environmentLabel}. Active operators: $names"
+        }
+    }
+
+    suspend fun startPayChanguCheckout(
+        amountMwk: Double,
+        email: String,
+        fullName: String,
+        title: String,
+        description: String
+    ): Result<PayChanguCheckoutResult> {
+        val parts = fullName.trim().split(" ").filter { it.isNotBlank() }
+        val txRef = "ZM-PC-${System.currentTimeMillis()}"
+        return payChanguClient.initiateStandardCheckout(
+            txRef = txRef,
+            amountMwk = amountMwk,
+            email = email,
+            firstName = parts.firstOrNull() ?: "Zest",
+            lastName = parts.drop(1).joinToString(" ").ifBlank { "Member" },
+            title = title,
+            description = description
+        )
+    }
+
+    suspend fun initiatePayChanguDirectCharge(
+        provider: PayoutDestination,
+        mobile: String,
+        amountMwk: Double,
+        email: String,
+        fullName: String
+    ): Result<PayChanguTransactionResult> {
+        val parts = fullName.trim().split(" ").filter { it.isNotBlank() }
+        val chargeId = "ZM-CHG-${System.currentTimeMillis()}"
+        return payChanguClient.initiateDirectMobileMoneyCharge(
+            provider = provider,
+            mobile = mobile,
+            amountMwk = amountMwk,
+            chargeId = chargeId,
+            email = email,
+            firstName = parts.firstOrNull() ?: "Zest",
+            lastName = parts.drop(1).joinToString(" ").ifBlank { "Member" }
+        )
+    }
+
+    suspend fun verifyPayChanguPayment(txRef: String): Result<PayChanguTransactionResult> =
+        payChanguClient.verifyPayment(txRef)
+
+    suspend fun verifyPayChanguDirectCharge(chargeId: String): Result<PayChanguTransactionResult> =
+        payChanguClient.verifyDirectMobileMoneyCharge(chargeId)
 
     suspend fun settleWithdrawalTransaction(
         txId: String,
@@ -2229,8 +2339,8 @@ class ZestMediaRepository(
             return@withContext Result.failure(IllegalArgumentException("Request is already in status: ${req.status}"))
         }
 
-        val mode = _payoutConfig.value.gatewayMode
-        val externalRef = "${if (req.paymentMethod == PayoutMethod.AIRTEL_MONEY) "AIR" else "TNM"}-MW-${System.currentTimeMillis() % 1000000}"
+        val mode = if (PayChanguConfig.isConfigured) PayChanguConfig.environmentLabel else _payoutConfig.value.gatewayMode
+        var externalRef = "PC-${if (req.paymentMethod == PayoutMethod.AIRTEL_MONEY) "AIR" else "TNM"}-${System.currentTimeMillis()}"
 
         // Validate operator phone prefix
         val cleanPhone = req.phoneNumber.replace(" ", "").replace("-", "")
@@ -2238,7 +2348,6 @@ class ZestMediaRepository(
         val isMpambaValid = req.paymentMethod == PayoutMethod.TNM_MPAMBA && (cleanPhone.contains("88") || cleanPhone.contains("31"))
 
         if (!isAirtelValid && !isMpambaValid) {
-            // Operator rejected invalid number
             _withdrawalRequests.update { list ->
                 list.map {
                     if (it.id == withdrawalId) it.copy(
@@ -2252,6 +2361,43 @@ class ZestMediaRepository(
             return@withContext Result.failure(IllegalArgumentException("Payment gateway rejected phone number format."))
         }
 
+        if (!PayChanguConfig.isConfigured) {
+            return@withContext Result.failure(
+                IllegalStateException("PayChangu API keys are not configured. Set PAYCHANGU_PUBLIC_KEY and PAYCHANGU_SECRET_KEY in AI Studio Secrets.")
+            )
+        }
+
+        val payoutDest = if (req.paymentMethod == PayoutMethod.AIRTEL_MONEY) {
+            PayoutDestination.AIRTEL_MONEY
+        } else {
+            PayoutDestination.TNM_MPAMBA
+        }
+        val pcRes = payChanguClient.initiateMobileMoneyPayout(
+            provider = payoutDest,
+            mobile = cleanPhone,
+            amountMwk = req.amount,
+            chargeId = externalRef,
+            email = "creator@zestmedia.mw",
+            firstName = req.artistName.substringBefore(" ").ifBlank { "Zest" },
+            lastName = req.artistName.substringAfter(" ", "Artist")
+        )
+        if (pcRes.isFailure) {
+            val errMsg = pcRes.exceptionOrNull()?.message ?: "PayChangu payout failed"
+            _withdrawalRequests.update { list ->
+                list.map {
+                    if (it.id == withdrawalId) it.copy(
+                        status = WithdrawalStatus.FAILED,
+                        failureReason = errMsg,
+                        retryEligible = true,
+                        processedAt = "Today"
+                    ) else it
+                }
+            }
+            return@withContext Result.failure(Exception(errMsg))
+        }
+        val pcTx = pcRes.getOrThrow()
+        externalRef = pcTx.referenceId
+
         // Payout succeeded
         val ptx = PayoutTransactionRecord(
             id = "ptx_" + System.currentTimeMillis(),
@@ -2259,9 +2405,9 @@ class ZestMediaRepository(
             provider = req.paymentMethod,
             externalReference = externalRef,
             amount = req.amount,
-            status = "SUCCESS",
+            status = pcTx.status.uppercase(),
             gatewayMode = mode,
-            rawResponseSummary = "Status: TS, Operator: ${req.paymentMethod.network}, Disbursed: MK %,.0f, Ref: $externalRef, Mode: $mode".format(req.amount),
+            rawResponseSummary = "PayChangu: ${pcTx.message}, Operator: ${req.paymentMethod.network}, Disbursed: MK %,.0f, Ref: $externalRef, Mode: $mode".format(req.amount),
             timestamp = "Today"
         )
 

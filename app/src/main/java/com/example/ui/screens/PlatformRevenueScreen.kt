@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.PayoutDestination
 import com.example.data.model.PayoutStatus
 import com.example.data.model.WithdrawalTransaction
+import com.example.data.paychangu.PayChanguConfig
 import com.example.ui.theme.*
 import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
@@ -51,6 +52,8 @@ fun PlatformRevenueScreen(
     val activeAds by viewModel.activeAds.collectAsState()
 
     var showWithdrawModal by remember { mutableStateOf(false) }
+    var gatewayTestStatus by remember { mutableStateOf<String?>(null) }
+    var isTestingGateway by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -185,6 +188,79 @@ fun PlatformRevenueScreen(
                                 Text("Total Withdrawn", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("MK %,.2f".format(platformWallet.totalWithdrawnMwk), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = NeonEmerald)
                             }
+                        }
+                    }
+                }
+            }
+
+            // PayChangu Live Gateway Status & Connection Check
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    border = BorderStroke(
+                        1.dp,
+                        if (PayChanguConfig.isConfigured) ZestCyan.copy(alpha = 0.35f) else ZestAmber.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("PayChangu Payment Gateway", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(
+                                    text = PayChanguConfig.environmentLabel,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (PayChanguConfig.isConfigured) NeonEmerald else ZestAmber
+                                )
+                            }
+                            OutlinedButton(
+                                enabled = !isTestingGateway,
+                                onClick = {
+                                    isTestingGateway = true
+                                    gatewayTestStatus = "Connecting to api.paychangu.com..."
+                                    viewModel.testPayChanguConnection { _, msg ->
+                                        isTestingGateway = false
+                                        gatewayTestStatus = msg
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("test_paychangu_btn")
+                            ) {
+                                Text(if (isTestingGateway) "Testing..." else "Test Connection", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = if (PayChanguConfig.isPublicKeyConfigured) "Public Key: Active" else "Public Key: Missing in Secrets",
+                                fontSize = 11.sp,
+                                color = if (PayChanguConfig.isPublicKeyConfigured) NeonEmerald else ZestAmber
+                            )
+                            Text(
+                                text = if (PayChanguConfig.isSecretKeyConfigured) "Secret Key: Active" else "Secret Key: Missing in Secrets",
+                                fontSize = 11.sp,
+                                color = if (PayChanguConfig.isSecretKeyConfigured) NeonEmerald else ZestAmber
+                            )
+                        }
+
+                        if (gatewayTestStatus != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = gatewayTestStatus!!,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -399,6 +475,19 @@ fun PlatformRevenueScreen(
                                     horizontalArrangement = Arrangement.End,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.verifyAndSettlePayChanguPayout(tx)
+                                        },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ZestCyan),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .padding(end = 8.dp)
+                                            .testTag("verify_paychangu_tx_${tx.id}")
+                                    ) {
+                                        Text("Check PayChangu", fontSize = 11.sp)
+                                    }
                                     OutlinedButton(
                                         onClick = {
                                             viewModel.settlePayout(tx.id, isApproved = false, adminNote = "Rejected by Master Admin")
