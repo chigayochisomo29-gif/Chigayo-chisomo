@@ -116,12 +116,15 @@ CREATE OR REPLACE FUNCTION public.is_master_admin()
 RETURNS BOOLEAN AS $$
 BEGIN
     RETURN (
-        auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com'
-        OR auth.jwt() ->> 'role' = 'service_role'
-        OR auth.jwt() ->> 'user_metadata' ->> 'role' = 'ADMIN'
+        LOWER(COALESCE(auth.jwt() ->> 'email', '')) = 'chigayochisomo29@gmail.com'
+        OR auth.role() = 'service_role'
+        OR EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid() AND p.role = 'admin'::public.app_role
+        )
     );
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 
 -- ARTIST WALLETS POLICIES:
 -- Artists can only read their own wallet.
@@ -186,6 +189,12 @@ DECLARE
     v_req_id TEXT;
     v_ref_id TEXT;
 BEGIN
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Authentication required';
+    END IF;
+    IF auth.uid()::text <> p_artist_id AND NOT public.is_master_admin() THEN
+        RAISE EXCEPTION 'Forbidden: You can only withdraw from your own wallet';
+    END IF;
     -- 1. Check idempotency
     IF EXISTS (SELECT 1 FROM public.withdrawal_requests WHERE idempotency_key = p_idempotency_key) THEN
         RETURN jsonb_build_object('success', false, 'error', 'Duplicate withdrawal request detected');

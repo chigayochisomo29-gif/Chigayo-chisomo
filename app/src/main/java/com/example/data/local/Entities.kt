@@ -24,6 +24,7 @@ import com.example.data.model.ApprovalStatus
 import com.example.data.model.PublicationStatus
 import com.example.data.model.UploadJob
 import com.example.data.model.UploadJobState
+import com.example.data.model.UserNotification
 
 @Entity(tableName = "cached_songs")
 data class SongEntity(
@@ -153,8 +154,8 @@ data class ArtistEntity(
     val avatarUrl: String?,
     val bannerUrl: String?,
     val verified: Boolean = false,
-    val followersCount: Int = 12500,
-    val monthlyListeners: Int = 45000,
+    val followersCount: Int = 0,
+    val monthlyListeners: Int = 0,
     val primaryGenre: String = "Afro-Pop",
     val topCity: String = "Blantyre",
     val isFeatured: Boolean = false
@@ -205,7 +206,11 @@ data class VerificationRequestEntity(
     val amountKwk: Int = 3000,
     val proofNote: String = "",
     val submittedAt: String,
-    val status: String = "PENDING"
+    val status: String = "PENDING",
+    val rejectionReason: String? = null,
+    val reviewedByAdminId: String? = null,
+    val reviewedAt: String? = null,
+    val paychanguTxRef: String? = null
 ) {
     fun toModel(): VerificationRequest = VerificationRequest(
         id = id,
@@ -219,7 +224,11 @@ data class VerificationRequestEntity(
         amountKwk = amountKwk,
         proofNote = proofNote,
         submittedAt = submittedAt,
-        status = runCatching { VerificationStatus.valueOf(status) }.getOrDefault(VerificationStatus.PENDING)
+        status = runCatching { VerificationStatus.valueOf(status) }.getOrDefault(VerificationStatus.PENDING),
+        rejectionReason = rejectionReason,
+        reviewedByAdminId = reviewedByAdminId,
+        reviewedAt = reviewedAt,
+        paychanguTxRef = paychanguTxRef
     )
 
     companion object {
@@ -235,7 +244,11 @@ data class VerificationRequestEntity(
             amountKwk = model.amountKwk,
             proofNote = model.proofNote,
             submittedAt = model.submittedAt,
-            status = model.status.name
+            status = model.status.name,
+            rejectionReason = model.rejectionReason,
+            reviewedByAdminId = model.reviewedByAdminId,
+            reviewedAt = model.reviewedAt,
+            paychanguTxRef = model.paychanguTxRef
         )
     }
 }
@@ -754,6 +767,45 @@ data class UploadJobEntity(
             retryCount = model.retryCount,
             createdAt = model.createdAt,
             updatedAt = model.updatedAt
+        )
+    }
+}
+
+@Entity(
+    tableName = "user_notifications",
+    indices = [Index(value = ["userId"])]
+)
+data class UserNotificationEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val title: String,
+    val message: String,
+    val type: String = "SYSTEM",
+    val referenceId: String? = null,
+    val isRead: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    fun toModel(): UserNotification = UserNotification(
+        id = id,
+        userId = userId,
+        title = title,
+        message = message,
+        type = type,
+        referenceId = referenceId,
+        isRead = isRead,
+        createdAt = createdAt
+    )
+
+    companion object {
+        fun fromModel(model: UserNotification): UserNotificationEntity = UserNotificationEntity(
+            id = model.id,
+            userId = model.userId,
+            title = model.title,
+            message = model.message,
+            type = model.type,
+            referenceId = model.referenceId,
+            isRead = model.isRead,
+            createdAt = model.createdAt
         )
     }
 }

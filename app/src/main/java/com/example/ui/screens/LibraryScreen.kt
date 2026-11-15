@@ -62,10 +62,14 @@ fun LibraryScreen(
         )
     }
 
+    val bgColor = MaterialTheme.colorScheme.background
+    val primaryTextColor = MaterialTheme.colorScheme.onBackground
+    val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(ZestBlack)
+            .background(bgColor)
             .statusBarsPadding()
             .testTag("library_screen"),
         contentPadding = PaddingValues(bottom = 148.dp)
@@ -95,13 +99,13 @@ fun LibraryScreen(
                     Column {
                         Text(
                             text = "My Library",
-                            color = ZestWhite,
+                            color = primaryTextColor,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 22.sp
                         )
                         Text(
                             text = "Saved tracks, offline music & playlists",
-                            color = ZestTextSecondary,
+                            color = secondaryTextColor,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -125,7 +129,7 @@ fun LibraryScreen(
                             Icon(
                                 imageVector = Icons.Default.BarChart,
                                 contentDescription = "Creator Insights",
-                                tint = ZestWhite,
+                                tint = primaryTextColor,
                                 modifier = Modifier.size(21.dp)
                             )
                         }
@@ -134,7 +138,7 @@ fun LibraryScreen(
                         Icon(
                             imageVector = Icons.Default.CloudDownload,
                             contentDescription = "Offline Vault",
-                            tint = ZestWhite,
+                            tint = primaryTextColor,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -142,7 +146,7 @@ fun LibraryScreen(
                         Icon(
                             imageVector = Icons.Default.Settings,
                             contentDescription = "Settings",
-                            tint = ZestWhite,
+                            tint = primaryTextColor,
                             modifier = Modifier.size(21.dp)
                         )
                     }

@@ -67,25 +67,25 @@ fun CreatorEarningsScreen(
     val monetizationList by viewModel.allArtistMonetizations.collectAsState()
 
     // Determine current viewed artist
-    var selectedArtistId by remember {
+    var selectedArtistId by remember(initialArtistId, currentUser, isOwner, artists) {
         mutableStateOf(
             initialArtistId
-                ?: if (!isOwner && currentUser?.isArtist == true) currentUser?.id
-                else artists.firstOrNull()?.id ?: "a_01"
+                ?: if (!isOwner) currentUser?.id ?: ""
+                else artists.firstOrNull()?.id ?: currentUser?.id ?: ""
         )
     }
 
     val selectedArtist = remember(artists, selectedArtistId) {
-        artists.find { it.id == selectedArtistId } ?: artists.firstOrNull()
+        artists.find { it.id == selectedArtistId }
     }
 
-    // Filter financial records and withdrawals for selected artist
-    val artistRecords = remember(allRecords, selectedArtistId) {
-        val filtered = allRecords.filter { it.artistId == selectedArtistId }
-        if (filtered.isNotEmpty()) filtered else allRecords.take(7)
+    // Filter financial records and withdrawals strictly for selected artist
+    val artistRecords = remember(allRecords, selectedArtistId, isOwner) {
+        if (isOwner && selectedArtistId == "ALL") allRecords
+        else allRecords.filter { it.artistId == selectedArtistId }
     }
 
-    val artistWithdrawals = remember(allWithdrawals, selectedArtistId) {
+    val artistWithdrawals = remember(allWithdrawals, selectedArtistId, isOwner) {
         if (isOwner && selectedArtistId == "ALL") {
             allWithdrawals
         } else {
@@ -97,10 +97,10 @@ fun CreatorEarningsScreen(
         monetizationList.find { it.artistId == selectedArtistId }
     }
 
-    // Balances
-    val availableBalance = artistMonetization?.availableBalanceMwk ?: 360000.0
-    val totalEarnings = artistMonetization?.totalEarningsMwk ?: 485000.0
-    val totalWithdrawn = artistMonetization?.totalWithdrawnMwk ?: 125000.0
+    // Balances (zero-defaulted; never fake demo numbers)
+    val availableBalance = artistMonetization?.availableBalanceMwk ?: 0.0
+    val totalEarnings = artistMonetization?.totalEarningsMwk ?: 0.0
+    val totalWithdrawn = artistMonetization?.totalWithdrawnMwk ?: 0.0
     val totalStreams = artistRecords.sumOf { it.streamsCount }
 
     var showWithdrawModal by remember { mutableStateOf(false) }

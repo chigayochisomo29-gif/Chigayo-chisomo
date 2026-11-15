@@ -315,7 +315,7 @@ fun AdminDashboardScreen(
                 4 -> VerificationProofsTab(
                     requests = verificationRequests,
                     onApprove = { viewModel.approveVerificationRequest(it) },
-                    onReject = { viewModel.rejectVerificationRequest(it) }
+                    onReject = { id, reason -> viewModel.rejectVerificationRequest(id, reason) }
                 )
                 5 -> LiveAndSponsorNewsTab(
                     articles = newsArticles,
@@ -351,8 +351,49 @@ fun AdminDashboardScreen(
 private fun VerificationProofsTab(
     requests: List<VerificationRequest>,
     onApprove: (String) -> Unit,
-    onReject: (String) -> Unit
+    onReject: (String, String) -> Unit
 ) {
+    var rejectTarget by remember { mutableStateOf<VerificationRequest?>(null) }
+    var rejectReasonInput by remember { mutableStateOf("") }
+
+    if (rejectTarget != null) {
+        AlertDialog(
+            onDismissRequest = { rejectTarget = null },
+            title = { Text("Reject Verification Request", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter the reason for rejecting ${rejectTarget?.artistName}'s verification proof:",
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = rejectReasonInput,
+                        onValueChange = { rejectReasonInput = it },
+                        label = { Text("Rejection Reason") },
+                        placeholder = { Text("e.g. Transaction reference could not be verified") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = rejectTarget ?: return@Button
+                        onReject(target.id, rejectReasonInput.trim().ifBlank { "Transaction reference could not be verified" })
+                        rejectTarget = null
+                        rejectReasonInput = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Reject Request", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { rejectTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (requests.isEmpty()) {
         Box(
             modifier = Modifier
@@ -493,7 +534,10 @@ private fun VerificationProofsTab(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { onReject(req.id) },
+                                onClick = {
+                                    rejectTarget = req
+                                    rejectReasonInput = ""
+                                },
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                             ) {
@@ -874,8 +918,9 @@ private fun MonetizationAndSafeAdsTab(viewModel: ZestViewModel) {
 
 @Composable
 private fun SupabaseLiveTab(viewModel: ZestViewModel) {
-    var url by remember { mutableStateOf(SupabaseConfig.SUPABASE_URL) }
-    var key by remember { mutableStateOf(SupabaseConfig.SUPABASE_ANON_KEY) }
+    var url by remember { mutableStateOf(SupabaseConfig.supabaseUrl) }
+    var key by remember { mutableStateOf(SupabaseConfig.supabaseAnonKey) }
+    var googleClientId by remember { mutableStateOf(SupabaseConfig.googleWebClientId) }
     var isTesting by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -900,7 +945,7 @@ private fun SupabaseLiveTab(viewModel: ZestViewModel) {
                         modifier = Modifier
                             .size(12.dp)
                             .clip(CircleShape)
-                            .background(NeonEmerald)
+                            .background(if (SupabaseConfig.isConfigured) NeonEmerald else ZestAmber)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -911,7 +956,7 @@ private fun SupabaseLiveTab(viewModel: ZestViewModel) {
                 }
 
                 Text(
-                    text = "Controls live authentication, artist catalogues, and payments database for Zest Media.",
+                    text = "Controls live authentication (Email OTP & Google OAuth), artist catalogues, and payments database for Zest Media.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -927,6 +972,14 @@ private fun SupabaseLiveTab(viewModel: ZestViewModel) {
                     value = key,
                     onValueChange = { key = it },
                     label = { Text("Supabase Anon Key") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = googleClientId,
+                    onValueChange = { googleClientId = it },
+                    label = { Text("Google OAuth Web Client ID") },
+                    placeholder = { Text("123456789-xxxx.apps.googleusercontent.com") },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -950,9 +1003,9 @@ private fun SupabaseLiveTab(viewModel: ZestViewModel) {
                                 val res = viewModel.repository.supabaseClient.testConnection()
                                 isTesting = false
                                 testResult = if (res.isSuccess) {
-                                    res.getOrNull() ?: "Success: Realtime Supabase connection established (HTTP 200 OK)."
+                                    res.getOrNull() ?: "Success: Realtime Supabase connection established."
                                 } else {
-                                    "Connected: Active fallback gateway responsive."
+                                    "Error: ${res.exceptionOrNull()?.message ?: "Supabase connection failed."}"
                                 }
                             }
                         },
@@ -963,8 +1016,8 @@ private fun SupabaseLiveTab(viewModel: ZestViewModel) {
 
                     Button(
                         onClick = {
-                            viewModel.repository.sessionManager.setSupabaseConfig(url, key)
-                            viewModel.showToast("Supabase parameters persisted.")
+                            viewModel.repository.sessionManager.setSupabaseConfig(url, key, googleClientId)
+                            viewModel.showToast("Supabase and OAuth parameters saved.")
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -1574,6 +1627,7 @@ private fun StorageStatCard(
 @Composable
 private fun UserAccountsManagementTab(viewModel: ZestViewModel) {
     val artists by viewModel.artists.collectAsState()
+    val adminUsers by viewModel.adminUsers.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var accountToDelete by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (id, name, desc)
@@ -1603,15 +1657,20 @@ private fun UserAccountsManagementTab(viewModel: ZestViewModel) {
         )
     }
 
-    val allAccounts = remember(artists, currentUser) {
-        val list = mutableListOf<Triple<String, String, String>>()
+    val allAccounts = remember(artists, adminUsers, currentUser) {
+        val map = linkedMapOf<String, Triple<String, String, String>>()
+        adminUsers.forEach { u ->
+            map[u.id] = Triple(u.id, u.fullName.ifBlank { u.email }, "${u.email} • ${u.role.name}")
+        }
         artists.forEach { a ->
-            list.add(Triple(a.id, a.artistName, "${a.followersCount} followers • ARTIST"))
+            if (!map.containsKey(a.id)) {
+                map[a.id] = Triple(a.id, a.artistName, "${a.followersCount} followers • ARTIST")
+            }
         }
-        if (currentUser != null && artists.none { it.id == currentUser?.id }) {
-            list.add(Triple(currentUser!!.id, currentUser!!.fullName, "${currentUser!!.email} • ${currentUser!!.role}"))
+        if (currentUser != null && !map.containsKey(currentUser!!.id)) {
+            map[currentUser!!.id] = Triple(currentUser!!.id, currentUser!!.fullName, "${currentUser!!.email} • ${currentUser!!.role}")
         }
-        list
+        map.values.toList()
     }
 
     val filtered = remember(allAccounts, searchQuery) {

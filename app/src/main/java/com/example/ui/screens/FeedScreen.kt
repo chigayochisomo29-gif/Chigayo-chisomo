@@ -57,10 +57,15 @@ fun FeedScreen(
         }
     }
 
+    val isDarkTheme by viewModel.isDarkTheme.collectAsState()
+    val bgColor = MaterialTheme.colorScheme.background
+    val primaryTextColor = MaterialTheme.colorScheme.onBackground
+    val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(ZestBlack)
+            .background(bgColor)
             .statusBarsPadding()
             .testTag("feed_screen"),
         contentPadding = PaddingValues(bottom = 140.dp)
@@ -72,7 +77,10 @@ fun FeedScreen(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            listOf(ZestBlueDeep.copy(alpha = 0.65f), ZestBlack)
+                            listOf(
+                                if (isDarkTheme) ZestBlueDeep.copy(alpha = 0.65f) else ZestBluePrimary.copy(alpha = 0.14f),
+                                bgColor
+                            )
                         )
                     )
                     .padding(horizontal = 16.dp, vertical = 16.dp)
@@ -93,14 +101,14 @@ fun FeedScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "What's New",
-                            color = ZestWhite,
+                            color = primaryTextColor,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 24.sp,
                             letterSpacing = (-0.4).sp
                         )
                         Text(
                             text = "Fresh releases & platform announcements",
-                            color = ZestTextSecondary,
+                            color = secondaryTextColor,
                             fontSize = 12.sp
                         )
                     }

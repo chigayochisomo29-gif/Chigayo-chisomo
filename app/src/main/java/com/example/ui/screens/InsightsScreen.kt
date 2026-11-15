@@ -73,6 +73,8 @@ private fun AdminPlatformInsightsView(
     val artists by viewModel.artists.collectAsState()
     val selectedArtistId by viewModel.selectedInsightsArtistId.collectAsState()
     val adConfig by viewModel.adConfig.collectAsState()
+    val platformWallet by viewModel.platformWallet.collectAsState()
+    val adminUsers by viewModel.adminUsers.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
 
@@ -80,19 +82,19 @@ private fun AdminPlatformInsightsView(
         artists.firstOrNull { it.id == selectedArtistId }
     }
 
-    // Platform aggregations
+    // Live platform aggregations
     val totalPlatformStreams = remember(songs) {
-        songs.sumOf { it.playsCount } + 1480000L
+        songs.sumOf { it.playsCount }
     }
-    val totalRegisteredUsers = 14890
-    val totalActiveListeners = 9420
+    val totalRegisteredUsers = maxOf(adminUsers.size, artists.size)
+    val totalActiveListeners = adminUsers.count { it.role != UserRole.ADMIN }
 
-    // Financial breakdown in MWK
-    val adRevenueMwk = 485000L
-    val subscriptionRevenueMwk = 285000L
+    // Financial breakdown in MWK from live DB telemetry
+    val adRevenueMwk = platformWallet.totalRevenueMwk.toLong()
+    val subscriptionRevenueMwk = 0L
     val grossRevenueMwk = adRevenueMwk + subscriptionRevenueMwk
-    val artistRoyaltiesMwk = (songs.sumOf { it.playsCount } * 3.5).toLong() + 345000L
-    val platformProfitMwk = grossRevenueMwk - (artistRoyaltiesMwk / 3)
+    val artistRoyaltiesMwk = (songs.sumOf { it.playsCount } * 3.5).toLong()
+    val platformProfitMwk = (grossRevenueMwk - artistRoyaltiesMwk).coerceAtLeast(0L)
 
     Column(
         modifier = modifier
@@ -467,19 +469,19 @@ private fun PrivateArtistInsightsView(
     var showRegisterPhoneDialog by remember { mutableStateOf(false) }
     var selectedPortalTab by remember { mutableIntStateOf(0) }
 
-    // Identify strictly this artist's record
+    // Identify strictly this artist's record (never leak another artist's data)
     val myArtist = remember(currentUser, artists) {
         artists.firstOrNull {
-            it.artistName.equals(currentUser.fullName, ignoreCase = true) || it.id == currentUser.id
-        } ?: artists.firstOrNull() ?: Artist(
+            it.id == currentUser.id || it.artistName.equals(currentUser.fullName, ignoreCase = true)
+        } ?: Artist(
             id = currentUser.id,
             artistName = currentUser.fullName,
             bio = currentUser.bio,
             verified = currentUser.isVerified,
-            followersCount = 18400,
-            monthlyListeners = 42800,
+            followersCount = 0,
+            monthlyListeners = 0,
             primaryGenre = "Afro-Pop",
-            topCity = "Blantyre"
+            topCity = "Lilongwe"
         )
     }
 

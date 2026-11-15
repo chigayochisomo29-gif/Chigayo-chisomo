@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <!--
+    Supabase Auth -> Email Templates -> Magic Link / Email OTP
+    Subject: Your Zest Media Malawi Verification Code
+  -->
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="supported-color-schemes" content="dark" />
+  <title>Your Zest Media Malawi Verification Code</title>
+  <style type="text/css">
+    body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    img { -ms-interpolation-mode: bicubic; border: 0; height: auto; line-height: 100%; outline: none; text-decoration: none; }
+    body { margin: 0 !important; padding: 0 !important; width: 100% !important; background-color: #000000; }
+    @media only screen and (max-width: 480px) {
+      .wrapper-pad { padding: 20px 12px !important; }
+      .card-pad { padding: 28px 20px !important; }
+      .heading-text { font-size: 22px !important; line-height: 28px !important; }
+      .otp-code { font-size: 30px !important; letter-spacing: 8px !important; padding: 16px 14px !important; }
+    }
+  </style>
+</head>
+<body style="margin: 0; padding: 0; background-color: #000000; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+  <div style="display: none; font-size: 1px; color: #000000; line-height: 1px; max-height: 0px; max-width: 0px; opacity: 0; overflow: hidden;">
+    Your Zest Media Malawi one-time verification code is inside.
+  </div>
+
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #000000;">
+    <tr>
+      <td align="center" class="wrapper-pad" style="padding: 36px 16px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width: 560px; background-color: #081022; border: 1px solid #1E293B; border-radius: 16px; overflow: hidden;">
+          <tr>
+            <td height="4" style="background-color: #1E78FF; font-size: 0; line-height: 0;">&nbsp;</td>
+          </tr>
+
+          <tr>
+            <td align="center" style="padding: 34px 24px 12px 24px; background-color: #081022;">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td align="center" style="border: 1px solid #1E78FF; border-radius: 14px; background-color: #081022; overflow: hidden;">
+                    <img
+                      src="https://wzqunphckmivzqucgbvh.supabase.co/storage/v1/object/public/artwork/brand/zest-media-logo.png"
+                      alt="Zest Media Malawi"
+                      width="112"
+                      height="112"
+                      style="display: block; width: 112px; height: 112px; object-fit: cover; border-radius: 13px; color: #1E78FF; font-size: 18px; font-weight: 700;"
+                    />
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="card-pad" style="padding: 16px 36px 34px 36px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td align="center" style="padding-bottom: 10px;">
+                    <span style="display: inline-block; padding: 4px 12px; border-radius: 999px; background-color: #0B1F3A; border: 1px solid #1E78FF; color: #38BDF8; font-size: 11px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase;">
+                      One-Time Verification
+                    </span>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="padding-bottom: 14px;">
+                    <h1 class="heading-text" style="margin: 0; font-size: 26px; line-height: 32px; font-weight: 800; color: #FFFFFF; letter-spacing: -0.3px;">
+                      Welcome to Zest Media Malawi
+                    </h1>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="padding-bottom: 26px;">
+                    <p style="margin: 0; font-size: 15px; line-height: 23px; color: #CBD5E1; font-weight: 400;">
+                      Thanks for joining Zest Media Malawi. To verify your email address and secure your account, enter the verification code below.
+                    </p>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="padding-bottom: 24px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #0F172A; border: 2px solid #1E78FF; border-radius: 14px;">
+                      <tr>
+                        <td align="center" style="padding: 12px 16px 4px 16px;">
+                          <span style="font-size: 11px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; color: #38BDF8;">
+                            Verification Code
+                          </span>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td align="center" class="otp-code" style="padding: 8px 20px 20px 20px; font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 38px; font-weight: 800; letter-spacing: 10px; color: #FFFFFF;">
+                          {{ .Token }}
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td style="background-color: #0C1324; border: 1px solid #1E293B; border-radius: 10px; padding: 14px 16px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td width="22" valign="top" style="padding-top: 2px;">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                            <path d="M12 2L4 5V11C4 16.55 7.41 21.74 12 23C16.59 21.74 20 16.55 20 11V5L12 2Z" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            <path d="M9 12L11 14L15 10" stroke="#1E78FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                          </svg>
+                        </td>
+                        <td style="padding-left: 8px;">
+                          <p style="margin: 0; font-size: 13px; line-height: 20px; color: #94A3B8;">
+                            This code expires after the configured verification period. If you did not request this code, you can safely ignore this email.
+                          </p>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="background-color: #050B18; border-top: 1px solid #1E293B; padding: 24px 32px; text-align: center;">
+              <p style="margin: 0 0 4px 0; font-size: 15px; font-weight: 800; color: #FFFFFF; letter-spacing: 0.2px;">
+                Zest Media Malawi
+              </p>
+              <p style="margin: 0 0 14px 0; font-size: 12px; font-weight: 700; color: #1E78FF; letter-spacing: 1.2px; text-transform: uppercase;">
+                Stream. Discover. Vibe.
+              </p>
+              <p style="margin: 0; font-size: 11px; line-height: 17px; color: #64748B;">
+                This is an automated account-security email sent to {{ .Email }} for your Zest Media Malawi account. Please do not reply directly to this message.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

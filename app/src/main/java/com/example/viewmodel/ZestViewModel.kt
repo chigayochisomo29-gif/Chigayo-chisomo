@@ -1,13 +1,16 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.*
 import com.example.data.model.*
 import com.example.data.paychangu.PayChanguConfig
 import com.example.data.repository.ZestMediaRepository
+import com.example.data.session.SessionManager
 import com.example.data.supabase.SupabaseConfig
+import com.example.data.supabase.SupabaseEmailNotConfirmedException
 import com.example.player.AudioPlayerManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
@@ -68,6 +71,29 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         val next = !_isDarkTheme.value
         _isDarkTheme.value = next
         repository.sessionManager.isDarkTheme = next
+        viewModelScope.launch { repository.syncCurrentAccountPreferences() }
+    }
+
+    // Language & Data Saver Settings (must be declared before init {})
+    private val _selectedLanguage = MutableStateFlow(repository.sessionManager.getSelectedLanguage())
+    val selectedLanguage: StateFlow<String> = _selectedLanguage.asStateFlow()
+
+    fun setAppLanguage(lang: String) {
+        _selectedLanguage.value = lang
+        repository.sessionManager.saveSelectedLanguage(lang)
+        viewModelScope.launch { repository.syncCurrentAccountPreferences() }
+        showToast("Language changed to $lang")
+    }
+
+    private val _isDataSaverEnabled = MutableStateFlow(repository.sessionManager.isDataSaverEnabled())
+    val isDataSaverEnabled: StateFlow<Boolean> = _isDataSaverEnabled.asStateFlow()
+
+    fun toggleDataSaver() {
+        val next = !_isDataSaverEnabled.value
+        _isDataSaverEnabled.value = next
+        repository.sessionManager.saveDataSaverEnabled(next)
+        viewModelScope.launch { repository.syncCurrentAccountPreferences() }
+        showToast(if (next) "Data Saver enabled (Low bandwidth audio)" else "Data Saver disabled (Full HQ)")
     }
 
     // Data from Room Repository & Cloud Storage
@@ -198,7 +224,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
-            PlatformWallet(id = "platform_main", totalRevenueMwk = 1485200.0, availableBalanceMwk = 1120000.0, pendingBalanceMwk = 365200.0, totalImpressions = 48250, totalClicks = 2840)
+            PlatformWallet(id = "platform_main")
         )
 
     val withdrawalTransactions: StateFlow<List<WithdrawalTransaction>> = repository.allWithdrawalTransactions
@@ -282,16 +308,14 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startPayChanguVerificationCheckout(
+        purpose: String = "VERIFICATION_BADGE",
         onResult: (Boolean, String?, String?) -> Unit
     ) {
         viewModelScope.launch {
             val user = currentUser.value
             val res = repository.startPayChanguCheckout(
-                amountMwk = 3000.0,
-                email = user?.email ?: "artist@zestmedia.mw",
-                fullName = user?.fullName ?: "Malawian Artist",
-                title = "Zest Media Verification",
-                description = "Official Artist Blue Verification Badge (MK 3,000)"
+                purpose = purpose,
+                fullName = user?.fullName ?: "Zest Media User"
             )
             if (res.isSuccess) {
                 val checkout = res.getOrThrow()
@@ -306,6 +330,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun initiatePayChanguDirectVerificationCharge(
+        purpose: String = "VERIFICATION_BADGE",
         provider: PayoutDestination,
         mobile: String,
         onResult: (Boolean, String?, String) -> Unit
@@ -313,11 +338,10 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val user = currentUser.value
             val res = repository.initiatePayChanguDirectCharge(
+                purpose = purpose,
                 provider = provider,
                 mobile = mobile,
-                amountMwk = 3000.0,
-                email = user?.email ?: "artist@zestmedia.mw",
-                fullName = user?.fullName ?: "Malawian Artist"
+                fullName = user?.fullName ?: "Zest Media User"
             )
             if (res.isSuccess) {
                 val tx = res.getOrThrow()
@@ -332,6 +356,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun verifyPayChanguVerificationPayment(
+        purpose: String = "VERIFICATION_BADGE",
         referenceId: String,
         isDirectCharge: Boolean,
         paymentMethodLabel: String = "PayChangu Gateway",
@@ -339,11 +364,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Boolean, String) -> Unit
     ) {
         viewModelScope.launch {
-            val res = if (isDirectCharge) {
-                repository.verifyPayChanguDirectCharge(referenceId)
-            } else {
-                repository.verifyPayChanguPayment(referenceId)
-            }
+            val res = repository.verifyPayChanguPayment(referenceId, isDirectCharge = isDirectCharge)
             if (res.isFailure) {
                 val err = res.exceptionOrNull()?.message ?: "PayChangu verification failed."
                 showToast(err)
@@ -353,29 +374,23 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             val tx = res.getOrThrow()
             val normalized = tx.status.lowercase()
             if (normalized == "success" || normalized == "successful" || normalized == "completed") {
-                val curr = currentUser.value
-                val artistName = curr?.fullName ?: "Verified Artist"
-                if (curr != null) {
-                    repository.updateLocalUser(curr.copy(isVerified = true))
+                if (purpose == "VIP_PASS") {
+                    val updated = repository.listenerSettings.value.copy(isVipSubscriptionActive = true)
+                    repository.saveListenerSettings(updated)
+                    repository.syncAllDataFromSupabase()
+                    showToast("VIP Ad-Free Pass activated!")
+                    onResult(true, "Payment verified (${tx.referenceId}). VIP Ad-Free Pass is now active.")
+                } else {
+                    val curr = currentUser.value
+                    val artistName = curr?.fullName ?: "Verified Artist"
+                    if (curr != null) {
+                        repository.updateLocalUser(curr.copy(isVerified = true))
+                    }
+                    repository.setArtistVerified(artistName, true)
+                    repository.syncAllDataFromSupabase()
+                    showToast("Payment verified! Blue verification badge is now active.")
+                    onResult(true, "Payment verified (${tx.referenceId}). Blue badge activated.")
                 }
-                repository.setArtistVerified(artistName, true)
-                val approvedReq = VerificationRequest(
-                    id = "vr_pc_" + System.currentTimeMillis(),
-                    userId = curr?.id ?: "u_${System.currentTimeMillis()}",
-                    artistName = artistName,
-                    email = curr?.email ?: "artist@zestmedia.mw",
-                    paymentMethod = "$paymentMethodLabel (${PayChanguConfig.environmentLabel})",
-                    senderPhone = senderPhone.ifBlank { "PayChangu Checkout" },
-                    senderName = artistName,
-                    transactionRef = tx.referenceId,
-                    amountKwk = 3000,
-                    proofNote = "Verified automatically via PayChangu: ${tx.message}",
-                    submittedAt = "Today",
-                    status = VerificationStatus.APPROVED
-                )
-                _verificationRequests.update { listOf(approvedReq) + it }
-                showToast("Payment verified! Blue verification badge is now active.")
-                onResult(true, "Payment verified (${tx.referenceId}). Blue badge activated.")
             } else {
                 val statusMsg = "PayChangu status: ${tx.status}. Please approve the prompt or finish checkout, then tap Verify again."
                 showToast(statusMsg)
@@ -386,8 +401,10 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
 
     fun verifyAndSettlePayChanguPayout(tx: WithdrawalTransaction) {
         viewModelScope.launch {
-            val res = repository.verifyPayChanguDirectCharge(tx.providerRef)
-            val fallbackRes = if (res.isFailure) repository.verifyPayChanguPayment(tx.providerRef) else res
+            val res = repository.verifyPayChanguPayment(tx.providerRef, isDirectCharge = true)
+            val fallbackRes = if (res.isFailure) {
+                repository.verifyPayChanguPayment(tx.providerRef, isDirectCharge = false)
+            } else res
             if (fallbackRes.isFailure) {
                 showToast("Gateway check failed: ${fallbackRes.exceptionOrNull()?.message}")
                 return@launch
@@ -484,17 +501,19 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     val sleepTimerRemainingSeconds: StateFlow<Int?> = playerManager.sleepTimerRemainingSeconds
     var showSleepTimerModal = MutableStateFlow(false)
 
-    // Role-specific settings: Artist Payout & Balance (must be initialized before init block collects currentUser)
-    private val _artistPaymentSettings = MutableStateFlow(
-        repository.sessionManager.getArtistPaymentSettings(repository.currentUser.value?.id)
-    )
-    val artistPaymentSettings: StateFlow<ArtistPaymentSettings> = _artistPaymentSettings.asStateFlow()
+    // Role-specific & account settings directly backed by Repository (Supabase + SessionManager)
+    val artistPaymentSettings: StateFlow<ArtistPaymentSettings> = repository.artistPaymentSettings
+    val listenerSettings: StateFlow<ListenerSettings> = repository.listenerSettings
+    val artistPrivacySettings: StateFlow<ArtistPrivacySettings> = repository.artistPrivacySettings
+    val adminUsers: StateFlow<List<AdminUser>> = repository.adminUsers
+    val userNotifications: StateFlow<List<UserNotification>> = repository.userNotifications
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Role-specific settings: Listener Preferences (must be initialized before init block collects currentUser)
-    private val _listenerSettings = MutableStateFlow(
-        repository.sessionManager.getListenerSettings(repository.currentUser.value?.id)
-    )
-    val listenerSettings: StateFlow<ListenerSettings> = _listenerSettings.asStateFlow()
+    fun markNotificationRead(notificationId: String) {
+        viewModelScope.launch {
+            repository.markNotificationRead(notificationId)
+        }
+    }
 
     init {
         playerManager.streamUrlResolver = { song ->
@@ -504,10 +523,23 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Sleep timer finished: Playback paused.")
         }
         viewModelScope.launch {
-            currentUser.collect { user ->
-                val uid = user?.id
-                _listenerSettings.value = repository.sessionManager.getListenerSettings(uid)
-                _artistPaymentSettings.value = repository.sessionManager.getArtistPaymentSettings(uid)
+            currentUser.collect {
+                _selectedLanguage.value = repository.sessionManager.getSelectedLanguage()
+                _isDataSaverEnabled.value = repository.sessionManager.isDataSaverEnabled()
+                _isDarkTheme.value = repository.sessionManager.isDarkTheme
+            }
+        }
+        viewModelScope.launch {
+            repository.sessionExpiredMessage.collect { msg ->
+                if (!msg.isNullOrBlank()) {
+                    showToast(msg)
+                    repository.clearSessionExpiredMessage()
+                    if (isPrivateScreen(_currentScreen.value)) {
+                        screenStack.clear()
+                        screenStack.add(Screen.Login)
+                        _currentScreen.value = Screen.Login
+                    }
+                }
             }
         }
     }
@@ -532,53 +564,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     // VERIFICATION BADGE & PROOFS WORKFLOW
     // ==========================================
 
-    private val _verificationRequests = MutableStateFlow<List<VerificationRequest>>(
-        listOf(
-            VerificationRequest(
-                id = "vr_01",
-                userId = "a_01",
-                artistName = "Driemo",
-                email = "driemo.music@zestmedia.mw",
-                paymentMethod = "Airtel Money (0990832409)",
-                senderPhone = "0990832409",
-                senderName = "Shafik Driemo",
-                transactionRef = "AM260481928",
-                amountKwk = 3000,
-                proofNote = "Official artist verification fee paid via Airtel Money",
-                submittedAt = "18 Oct 2026",
-                status = VerificationStatus.APPROVED
-            ),
-            VerificationRequest(
-                id = "vr_02",
-                userId = "a_02",
-                artistName = "Gwamba",
-                email = "gwamba.official@zestmedia.mw",
-                paymentMethod = "TNM Mpamba (0888817296)",
-                senderPhone = "0888817296",
-                senderName = "Duncan Gwamba",
-                transactionRef = "MP260591024",
-                amountKwk = 3000,
-                proofNote = "Paid via Mpamba for official artist blue tick",
-                submittedAt = "18 Oct 2026",
-                status = VerificationStatus.APPROVED
-            ),
-            VerificationRequest(
-                id = "vr_03",
-                userId = "a_04",
-                artistName = "Zeze Kingston",
-                email = "zeze.kingston@zestmedia.mw",
-                paymentMethod = "TNM Mpamba (0888817296)",
-                senderPhone = "0888817296",
-                senderName = "Zeze Kingston",
-                transactionRef = "MP260819114",
-                amountKwk = 3000,
-                proofNote = "Transferred MK 3,000 via Mpamba for official blue verification tick",
-                submittedAt = "23 Oct 2026",
-                status = VerificationStatus.PENDING
-            )
-        )
-    )
-    val verificationRequests: StateFlow<List<VerificationRequest>> = _verificationRequests.asStateFlow()
+    val verificationRequests: StateFlow<List<VerificationRequest>> = repository.verificationRequests
 
     fun submitVerificationRequest(
         paymentMethod: String,
@@ -587,16 +573,16 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         transactionRef: String,
         proofNote: String
     ) {
-        val user = currentUser.value
-        val artistName = user?.fullName ?: senderName.ifBlank { "Malawian Artist" }
-        val email = user?.email ?: "artist@zestmedia.mw"
-        val uid = user?.id ?: "u_${System.currentTimeMillis()}"
-
+        val user = currentUser.value ?: run {
+            showToast("Sign in to submit verification payment proof.")
+            return
+        }
+        val artistName = user.fullName.ifBlank { senderName.ifBlank { "Malawian Artist" } }
         val newReq = VerificationRequest(
             id = "vr_" + System.currentTimeMillis(),
-            userId = uid,
+            userId = user.id,
             artistName = artistName,
-            email = email,
+            email = user.email,
             paymentMethod = paymentMethod,
             senderPhone = senderPhone.trim(),
             senderName = senderName.trim(),
@@ -606,37 +592,37 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             submittedAt = "Today",
             status = VerificationStatus.PENDING
         )
-        _verificationRequests.update { listOf(newReq) + it }
-        showToast("Payment proof submitted! Administrator will verify your MK 3,000 transfer.")
+        viewModelScope.launch {
+            val res = repository.submitVerificationRequest(newReq)
+            if (res.isSuccess) {
+                showToast("Payment proof submitted! Administrator will verify your MK 3,000 transfer.")
+            } else {
+                showToast("Submission failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun approveVerificationRequest(requestId: String) {
-        val req = _verificationRequests.value.firstOrNull { it.id == requestId } ?: return
-        _verificationRequests.update { list ->
-            list.map { if (it.id == requestId) it.copy(status = VerificationStatus.APPROVED) else it }
-        }
-        val curr = currentUser.value
-        if (curr != null && (curr.id == req.userId || curr.email.equals(req.email, ignoreCase = true))) {
-            val updated = curr.copy(isVerified = true)
-            repository.updateLocalUser(updated)
-        }
         viewModelScope.launch {
-            repository.setArtistVerified(req.artistName, true)
+            val res = repository.approveVerificationRequest(requestId)
+            if (res.isSuccess) {
+                val req = res.getOrThrow()
+                showToast("Blue verification badge granted to ${req.artistName}!")
+            } else {
+                showToast("Approval failed: ${res.exceptionOrNull()?.message}")
+            }
         }
-        showToast("Blue verification badge granted to ${req.artistName}!")
     }
 
     fun rejectVerificationRequest(requestId: String, reason: String = "Transaction reference could not be verified") {
-        val req = _verificationRequests.value.firstOrNull { it.id == requestId }
-        _verificationRequests.update { list ->
-            list.map { if (it.id == requestId) it.copy(status = VerificationStatus.REJECTED, proofNote = "Rejected: $reason") else it }
-        }
-        if (req != null) {
-            viewModelScope.launch {
-                repository.setArtistVerified(req.artistName, false)
+        viewModelScope.launch {
+            val res = repository.rejectVerificationRequest(requestId, reason)
+            if (res.isSuccess) {
+                showToast("Verification request rejected.")
+            } else {
+                showToast("Rejection failed: ${res.exceptionOrNull()?.message}")
             }
         }
-        showToast("Verification request rejected.")
     }
 
     fun isUserBadgeVerified(user: User? = currentUser.value): Boolean {
@@ -653,91 +639,44 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     // ADSENSE / ADMOB MONETIZATION
     // ==========================================
 
-    private val _adConfig = MutableStateFlow(
-        AdMobConfig(
-            isAdsEnabled = repository.sessionManager.isAdsEnabled
-        )
-    )
-    val adConfig: StateFlow<AdMobConfig> = _adConfig.asStateFlow()
+    val adConfig: StateFlow<AdMobConfig> = repository.adConfig
 
     fun toggleAds() {
-        val next = !_adConfig.value.isAdsEnabled
-        _adConfig.update { it.copy(isAdsEnabled = next) }
-        repository.sessionManager.isAdsEnabled = next
-        showToast(if (next) "Ad monetization activated." else "Ad monetization disabled.")
+        val next = !adConfig.value.isAdsEnabled
+        viewModelScope.launch {
+            val res = repository.savePlatformSettingsToCloud(adsEnabled = next)
+            if (res.isSuccess) {
+                showToast(if (next) "Ad monetization activated." else "Ad monetization disabled.")
+            } else {
+                showToast("Failed to save ad setting: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun updateAdMobCredentials(appId: String, bannerUnitId: String) {
-        _adConfig.update { it.copy(appId = appId.trim(), bannerAdUnitId = bannerUnitId.trim()) }
-        showToast("AdMob configuration updated successfully.")
+        viewModelScope.launch {
+            val res = repository.savePlatformSettingsToCloud(
+                appId = appId.trim(),
+                bannerId = bannerUnitId.trim()
+            )
+            if (res.isSuccess) {
+                showToast("AdMob configuration saved to cloud.")
+            } else {
+                showToast("Failed to update AdMob config: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun recordAdImpression() {
-        _adConfig.update { it.copy(
-            impressionsToday = it.impressionsToday + 1,
-            estimatedEarningsMwk = it.estimatedEarningsMwk + 15
-        ) }
+        val activeFirst = activeAds.value.firstOrNull { it.isActive } ?: return
+        recordAdImpression(activeFirst.id)
     }
 
-    // Active Brand Partnerships & Sponsorships in Malawi
-    private val _brandSponsorships = MutableStateFlow<List<BrandSponsorship>>(
-        listOf(
-            BrandSponsorship(
-                id = "sp_01",
-                sponsorName = "TNM Malawi",
-                campaignTitle = "TNM 4G LTE Yabwino Stream Exclusive",
-                contractAmountMwk = 120000,
-                status = "ACTIVE"
-            ),
-            BrandSponsorship(
-                id = "sp_02",
-                sponsorName = "Airtel Money",
-                campaignTitle = "Airtel Money Instant Music Cash Transfers",
-                contractAmountMwk = 60000,
-                status = "ACTIVE"
-            )
-        )
-    )
-    val brandSponsorships: StateFlow<List<BrandSponsorship>> = _brandSponsorships.asStateFlow()
+    // Brand Partnerships & Sponsorships (Supabase synced)
+    val brandSponsorships: StateFlow<List<BrandSponsorship>> = repository.brandSponsorships
 
-    // News & Broadcasts (Live News, Sponsor News, Music News on Home)
-    private val _newsArticles = MutableStateFlow<List<NewsArticle>>(
-        listOf(
-            NewsArticle(
-                id = "n_live_01",
-                title = "LIVE: 2026 Malawi Music Awards Nominees Announced",
-                summary = "Driemo, Gwamba, and Namadingo lead top nominations live from Bingu International Convention Centre (BICC).",
-                content = "The Ministry of Youth, Sports and Culture alongside Zest Media announced this year's official category nominees. Streaming activity directly contributes to the People's Choice voting results.",
-                category = "Live News",
-                author = "Zest Live Desk",
-                date = "Live Now",
-                isLiveNews = true,
-                sponsorActionLabel = "Vote Now"
-            ),
-            NewsArticle(
-                id = "n_sp_01",
-                title = "SPONSORED: Stream Unlimited Malawian Music with TNM Yabwino",
-                summary = "TNM Malawi partners with Zest Media to give all users zero-rated local music streaming on 4G LTE.",
-                content = "Dial *200# or open TNM SmartApp to activate free streaming bundles for all local Malawian artists on Zest Media.",
-                category = "Sponsor News",
-                author = "TNM Malawi",
-                date = "Sponsored",
-                isSponsored = true,
-                sponsorName = "TNM Malawi",
-                sponsorActionLabel = "Dial *200#",
-                sponsorActionUrl = "tel:*200#"
-            ),
-            NewsArticle(
-                id = "n_01",
-                title = "Zest Media Hits 1 Million Monthly Streams in Malawi",
-                summary = "Local Malawian artists celebrate record-breaking growth across Lilongwe and Blantyre on Zest Media.",
-                content = "With direct artist monetization and local mobile money integration via Mpamba and Airtel Money, Zest Media has expanded nationwide.",
-                category = "Industry",
-                date = "24 Oct 2026"
-            )
-        )
-    )
-    val newsArticles: StateFlow<List<NewsArticle>> = _newsArticles.asStateFlow()
+    // News & Broadcasts (Supabase synced)
+    val newsArticles: StateFlow<List<NewsArticle>> = repository.newsArticles
 
     fun publishHomeFeedItem(
         title: String,
@@ -764,8 +703,14 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             sponsorActionUrl = sponsorActionUrl,
             sponsorActionLabel = sponsorActionLabel
         )
-        _newsArticles.update { listOf(article) + it }
-        showToast(if (isLiveNews) "Live news broadcasted to Feed!" else if (isSponsored) "Sponsor news added to Feed!" else "News article published to Feed!")
+        viewModelScope.launch {
+            val res = repository.publishNewsArticle(article)
+            if (res.isSuccess) {
+                showToast(if (isLiveNews) "Live news broadcasted to Feed!" else if (isSponsored) "Sponsor news added to Feed!" else "News article published to Feed!")
+            } else {
+                showToast("Failed to publish article: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun publishNewsArticle(title: String, summary: String, content: String, category: String) {
@@ -773,8 +718,14 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteNewsArticle(id: String) {
-        _newsArticles.update { it.filterNot { a -> a.id == id } }
-        showToast("Article deleted from Home feed.")
+        viewModelScope.launch {
+            val res = repository.deleteNewsArticle(id)
+            if (res.isSuccess) {
+                showToast("Article deleted from Home feed.")
+            } else {
+                showToast("Failed to delete article: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     // Playback control wrappers
@@ -818,22 +769,64 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun isPrivateScreen(screen: Screen): Boolean = when (screen) {
+        is Screen.Profile,
+        is Screen.Settings,
+        is Screen.Downloads,
+        is Screen.UploadMusic,
+        is Screen.AdminDashboard,
+        is Screen.CreatorEarnings,
+        is Screen.Insights,
+        is Screen.PlatformRevenue,
+        is Screen.Wallet -> true
+        else -> false
+    }
+
     // Navigation methods
     fun navigateTo(screen: Screen) {
+        if (isPrivateScreen(screen) && currentUser.value == null) {
+            showToast("Please sign in to access your account and private features.")
+            if (_currentScreen.value != Screen.Login) {
+                screenStack.add(Screen.Login)
+                _currentScreen.value = Screen.Login
+            }
+            return
+        }
+        if (screenStack.lastOrNull() == screen && _currentScreen.value == screen) return
+        if (screen is Screen.Home || screen is Screen.Charts || screen is Screen.Search || screen is Screen.Feed || screen is Screen.Library) {
+            if (screenStack.size <= 1 && (screenStack.firstOrNull() == Screen.SignUp || screenStack.firstOrNull() == Screen.Login)) {
+                screenStack.clear()
+            }
+        }
         screenStack.add(screen)
         _currentScreen.value = screen
     }
 
+    fun enterDiscoverAsGuest() {
+        screenStack.clear()
+        screenStack.add(Screen.Home)
+        _currentScreen.value = Screen.Home
+    }
+
+    fun canNavigateBack(): Boolean = screenStack.size > 1
+
     fun navigateBack(): Boolean {
         if (screenStack.size > 1) {
             screenStack.removeAt(screenStack.size - 1)
-            _currentScreen.value = screenStack.last()
+            val prev = screenStack.last()
+            if (isPrivateScreen(prev) && currentUser.value == null) {
+                screenStack.clear()
+                screenStack.add(Screen.Login)
+                _currentScreen.value = Screen.Login
+            } else {
+                _currentScreen.value = prev
+            }
             return true
         }
         return false
     }
 
-    // Auth with strict password verification
+    // Genuine Supabase Password Sign-In
     fun signIn(email: String, pass: String, onResult: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             val cleanEmail = email.trim()
@@ -844,7 +837,6 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            // Verify password matches registered credentials
             val res = repository.signInWithPassword(cleanEmail, cleanPass)
             if (res.isSuccess) {
                 val user = res.getOrThrow()
@@ -854,14 +846,21 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
                 _currentScreen.value = Screen.Home
                 onResult(true, "Signed in successfully")
             } else {
-                val err = res.exceptionOrNull()?.message ?: "Sign in failed"
-                showToast(err)
-                onResult(false, err)
+                val ex = res.exceptionOrNull()
+                if (ex is SupabaseEmailNotConfirmedException) {
+                    showToast(ex.message ?: "Email not verified yet.")
+                    navigateTo(Screen.VerifyOtp(email = ex.email, flowType = OtpFlowType.LOGIN_UNCONFIRMED))
+                    onResult(false, ex.message ?: "Email not verified")
+                } else {
+                    val err = ex?.message ?: "Sign in failed"
+                    showToast(err)
+                    onResult(false, err)
+                }
             }
         }
     }
 
-    // Step 1: Initiate signup by sending 6-digit OTP to email
+    // Step 1: Genuine Supabase Signup & Email OTP Dispatch
     fun signUp(email: String, pass: String, fullName: String, role: UserRole, onResult: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             val cleanEmail = email.trim()
@@ -876,9 +875,19 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
 
             val otpResult = repository.initiateEmailSignUpWithOtp(cleanEmail, cleanPass, cleanName, role)
             if (otpResult.isSuccess) {
-                showToast("Verification OTP sent to $cleanEmail! Check your inbox.")
-                navigateTo(Screen.VerifyOtp(email = cleanEmail, flowType = OtpFlowType.SIGNUP))
-                onResult(true, "OTP sent to $cleanEmail")
+                val signUpRes = otpResult.getOrThrow()
+                if (signUpRes.immediateSession != null) {
+                    val user = signUpRes.immediateSession.user
+                    showToast("Account created & signed in! Welcome, ${user.fullName}")
+                    screenStack.clear()
+                    screenStack.add(Screen.Home)
+                    _currentScreen.value = Screen.Home
+                    onResult(true, "Signed in")
+                } else {
+                    showToast("Verification code sent to ${signUpRes.email}. Check your inbox.")
+                    navigateTo(Screen.VerifyOtp(email = signUpRes.email, flowType = OtpFlowType.SIGNUP))
+                    onResult(true, "OTP dispatched to ${signUpRes.email}")
+                }
             } else {
                 val err = otpResult.exceptionOrNull()?.message ?: "Signup failed"
                 showToast(err)
@@ -887,46 +896,52 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Step 2: Verify the 6-digit OTP code received by email
-    fun verifyEmailSignUpOtp(email: String, otpInput: String, onResult: (Boolean, String) -> Unit) {
+    // Step 2: Genuine Supabase OTP Verification
+    fun verifyEmailSignUpOtp(
+        email: String,
+        otpInput: String,
+        flowType: OtpFlowType = OtpFlowType.SIGNUP,
+        onResult: (Boolean, String) -> Unit
+    ) {
         viewModelScope.launch {
-            val res = repository.verifyEmailSignUpOtp(email.trim(), otpInput.trim())
+            val verifyType = when (flowType) {
+                OtpFlowType.PASSWORD_RESET -> "recovery"
+                OtpFlowType.SIGNUP, OtpFlowType.LOGIN_UNCONFIRMED -> "signup"
+            }
+            val res = repository.verifyEmailSignUpOtp(email.trim(), otpInput.trim(), verifyType)
             if (res.isSuccess) {
                 val user = res.getOrThrow()
-                showToast("Account verified & activated! Welcome, ${user.fullName}")
+                showToast("Email verified! Welcome to Zest Media Malawi, ${user.fullName}.")
                 screenStack.clear()
                 screenStack.add(Screen.Home)
                 _currentScreen.value = Screen.Home
                 onResult(true, "Verification successful")
             } else {
-                val err = res.exceptionOrNull()?.message ?: "Invalid OTP code"
+                val err = res.exceptionOrNull()?.message ?: "Invalid or expired verification code"
                 showToast(err)
                 onResult(false, err)
             }
         }
     }
 
-    fun resendEmailOtp(email: String) {
+    fun resendEmailOtp(email: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         viewModelScope.launch {
-            val newOtp = (100000..999999).random().toString()
             val cleanEmail = email.lowercase().trim()
-            val existingOtp = repository.getActiveOtpForEmail(cleanEmail)
-            if (existingOtp != null) {
-                // Refresh OTP
-                repository.sessionManager.storePendingEmailOtp(
-                    email = cleanEmail,
-                    otp = newOtp,
-                    pass = "zest2026",
-                    fullName = cleanEmail.substringBefore("@"),
-                    role = UserRole.LISTENER
-                )
+            val res = repository.resendEmailSignupOtp(cleanEmail)
+            if (res.isSuccess) {
+                val msg = "A new verification code was sent to $cleanEmail."
+                showToast(msg)
+                onResult(true, msg)
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Could not resend verification email."
+                showToast(err)
+                onResult(false, err)
             }
-            showToast("New verification code sent to $cleanEmail! Code: $newOtp")
         }
     }
 
-    fun getActiveOtp(email: String): String? {
-        return repository.getActiveOtpForEmail(email)
+    fun getPendingOtpRemainingSeconds(email: String): Long {
+        return repository.getPendingOtpRemainingSeconds(email)
     }
 
     fun logout() {
@@ -937,33 +952,79 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         showToast("Logged out.")
     }
 
-    // Google Sign-In support
-    fun signInWithGoogle(
-        googleEmail: String,
-        displayName: String,
-        photoUrl: String? = null,
-        role: UserRole = UserRole.LISTENER
+    // Genuine Google Sign-In via Supabase Auth id_token exchange
+    fun signInWithGoogleIdToken(
+        idToken: String,
+        rawNonce: String? = null,
+        role: UserRole = UserRole.LISTENER,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val isOwner = SupabaseConfig.isOwnerEmail(googleEmail)
-            val assignedRole = if (isOwner) UserRole.ADMIN else role
-            val user = User(
-                id = "usr_" + googleEmail.replace("@", "_").replace(".", "_"),
-                email = googleEmail.trim(),
-                fullName = displayName.ifBlank { "Google User" },
-                username = googleEmail.substringBefore("@"),
-                avatarUrl = photoUrl,
-                role = assignedRole,
-                bio = if (isOwner) "Master Platform Administrator" else "Malawian Music Fan",
-                authToken = "google_oauth_token_" + System.currentTimeMillis(),
-                isVerified = isOwner
-            )
-            repository.updateLocalUser(user)
-            screenStack.clear()
-            screenStack.add(Screen.Home)
-            _currentScreen.value = Screen.Home
-            showToast("Welcome, ${user.fullName}!")
+            val res = repository.signInWithGoogleIdToken(idToken, rawNonce, role)
+            if (res.isSuccess) {
+                val user = res.getOrThrow()
+                showToast("Signed in with Google! Welcome, ${user.fullName}")
+                screenStack.clear()
+                screenStack.add(Screen.Home)
+                _currentScreen.value = Screen.Home
+                onResult(true, "Signed in as ${user.email}")
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Google Sign-In failed"
+                showToast(err)
+                onResult(false, err)
+            }
         }
+    }
+
+    fun prepareGoogleOAuthUrl(role: UserRole = UserRole.LISTENER): Result<String> {
+        return repository.prepareGoogleOAuthAuthorizeUrl(role)
+    }
+
+    fun handleOAuthCallbackUri(uri: Uri?) {
+        if (uri == null) return
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host?.lowercase()
+        if (scheme != "zestmedia" || host != "auth") return
+
+        val errDesc = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
+        if (!errDesc.isNullOrBlank()) {
+            showToast("Google authentication cancelled or failed: $errDesc")
+            return
+        }
+
+        val code = uri.getQueryParameter("code")
+        val fragmentParams = parseUrlFragmentParams(uri.fragment)
+        val accessToken = uri.getQueryParameter("access_token") ?: fragmentParams["access_token"]
+        val refreshToken = uri.getQueryParameter("refresh_token") ?: fragmentParams["refresh_token"]
+        val expiresIn = (uri.getQueryParameter("expires_in") ?: fragmentParams["expires_in"])
+            ?.toLongOrNull() ?: 3600L
+
+        if (code.isNullOrBlank() && accessToken.isNullOrBlank()) return
+
+        viewModelScope.launch {
+            val res = repository.completeGoogleOAuthCallback(code, accessToken, refreshToken, expiresIn)
+            if (res.isSuccess) {
+                val user = res.getOrThrow()
+                showToast("Signed in with Google! Welcome, ${user.fullName}")
+                screenStack.clear()
+                screenStack.add(Screen.Home)
+                _currentScreen.value = Screen.Home
+            } else {
+                showToast(res.exceptionOrNull()?.message ?: "Google OAuth callback failed.")
+            }
+        }
+    }
+
+    private fun parseUrlFragmentParams(fragment: String?): Map<String, String> {
+        if (fragment.isNullOrBlank()) return emptyMap()
+        return fragment.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) null else {
+                val k = android.net.Uri.decode(pair.substring(0, idx))
+                val v = android.net.Uri.decode(pair.substring(idx + 1))
+                k to v
+            }
+        }.toMap()
     }
 
     // Profile Customization
@@ -1121,38 +1182,8 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // User Reports & Feedback to Admin
-    private val _userReports = MutableStateFlow<List<AdminReport>>(
-        listOf(
-            AdminReport(
-                id = "rep_01",
-                trackId = "s_01",
-                trackTitle = "Lova",
-                artistName = "Driemo",
-                reporterEmail = "listener.blantyre@gmail.com",
-                reporterName = "Mwai Phiri",
-                reportType = "Audio Quality",
-                reason = "Minor volume distortion during second verse",
-                details = "Please verify audio master file uploaded to server",
-                date = "24 Oct 2026",
-                isResolved = false
-            ),
-            AdminReport(
-                id = "rep_02",
-                trackId = "",
-                trackTitle = "",
-                artistName = "General Inquiry",
-                reporterEmail = "banda.artists@gmail.com",
-                reporterName = "Kelvin Banda",
-                reportType = "Artist Verification",
-                reason = "Inquiry regarding TNM Mpamba verification timing",
-                details = "Sent MK 3000 via Mpamba for blue badge. Waiting for approval.",
-                date = "25 Oct 2026",
-                isResolved = true
-            )
-        )
-    )
-    val userReports: StateFlow<List<AdminReport>> = _userReports.asStateFlow()
+    // User Reports & Feedback to Admin (Supabase synced)
+    val userReports: StateFlow<List<AdminReport>> = repository.userReports
 
     fun submitAdminReport(
         reason: String,
@@ -1176,32 +1207,68 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             date = "Today",
             isResolved = false
         )
-        _userReports.update { listOf(newReport) + it }
-        showToast("Report submitted to administrator for review.")
+        viewModelScope.launch {
+            val res = repository.submitReport(newReport)
+            if (res.isSuccess) {
+                showToast("Report submitted to administrator for review.")
+            } else {
+                showToast("Failed to submit report: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun resolveReport(reportId: String) {
-        _userReports.update { list ->
-            list.map { if (it.id == reportId) it.copy(isResolved = true) else it }
+        viewModelScope.launch {
+            val res = repository.resolveReport(reportId)
+            if (res.isSuccess) {
+                showToast("Report marked as resolved.")
+            } else {
+                showToast("Failed to resolve report: ${res.exceptionOrNull()?.message}")
+            }
         }
-        showToast("Report marked as resolved.")
     }
 
     fun deleteReport(reportId: String) {
-        _userReports.update { list -> list.filterNot { it.id == reportId } }
-        showToast("Report deleted.")
+        viewModelScope.launch {
+            val res = repository.deleteReport(reportId)
+            if (res.isSuccess) {
+                showToast("Report deleted.")
+            } else {
+                showToast("Failed to delete report: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
-    // Role-specific settings methods: Artist Payout & Balance
+    // Role-specific settings methods: Artist Payout & Privacy
     fun updateArtistPaymentMethods(airtelPhone: String, mpambaPhone: String) {
-        val updated = _artistPaymentSettings.value.copy(
-            airtelMoneyPhone = airtelPhone.trim(),
-            tnmMpambaPhone = mpambaPhone.trim()
+        viewModelScope.launch {
+            val res = repository.saveArtistPaymentSettings(airtelPhone, mpambaPhone)
+            if (res.isSuccess) {
+                showToast("Payment methods saved permanently.")
+            } else {
+                showToast("Failed to save payment methods: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun updateArtistPrivacySettings(
+        isProfilePublic: Boolean = artistPrivacySettings.value.isProfilePublic,
+        notifyStreamMilestones: Boolean = artistPrivacySettings.value.notifyStreamMilestones,
+        notifyRoyaltyPayouts: Boolean = artistPrivacySettings.value.notifyRoyaltyPayouts
+    ) {
+        val updated = ArtistPrivacySettings(
+            isProfilePublic = isProfilePublic,
+            notifyStreamMilestones = notifyStreamMilestones,
+            notifyRoyaltyPayouts = notifyRoyaltyPayouts
         )
-        _artistPaymentSettings.value = updated
-        val artistId = currentUser.value?.id
-        repository.sessionManager.saveArtistPaymentSettings(artistId, updated)
-        showToast("Payment methods saved permanently.")
+        viewModelScope.launch {
+            val res = repository.saveArtistPrivacySettings(updated)
+            if (res.isSuccess) {
+                showToast("Artist privacy preferences saved.")
+            } else {
+                showToast("Failed to save privacy settings: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun requestArtistWithdrawal(method: String, phone: String, amountMwk: Long) {
@@ -1209,31 +1276,21 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Please enter a valid amount")
             return
         }
-        val current = _artistPaymentSettings.value
-        if (amountMwk > current.availableBalanceMwk) {
-            showToast("Withdrawal amount exceeds available balance (MK ${current.availableBalanceMwk})")
-            return
-        }
-        val updated = current.copy(
-            availableBalanceMwk = current.availableBalanceMwk - amountMwk,
-            pendingWithdrawalsMwk = current.pendingWithdrawalsMwk + amountMwk
-        )
-        _artistPaymentSettings.value = updated
-        val artistId = currentUser.value?.id
-        repository.sessionManager.saveArtistPaymentSettings(artistId, updated)
-        showToast("Withdrawal of MK %,d via %s (%s) submitted to Admin!".format(amountMwk, method, phone))
+        val payoutMethod = if (method.contains("Airtel", ignoreCase = true)) PayoutMethod.AIRTEL_MONEY else PayoutMethod.TNM_MPAMBA
+        val accountName = currentUser.value?.fullName ?: "Artist"
+        requestMobileMoneyWithdrawal(amountMwk.toDouble(), payoutMethod, phone, accountName)
     }
 
     // Role-specific settings methods: Listener Preferences
     fun updateListenerSettings(
-        audioQuality: String = _listenerSettings.value.audioQuality,
-        crossfadeSeconds: Int = _listenerSettings.value.crossfadeSeconds,
-        isAutoplayEnabled: Boolean = _listenerSettings.value.isAutoplayEnabled,
-        isDownloadWifiOnly: Boolean = _listenerSettings.value.isDownloadWifiOnly,
-        isPrivateSession: Boolean = _listenerSettings.value.isPrivateSession,
-        isShareListeningActivity: Boolean = _listenerSettings.value.isShareListeningActivity,
-        notifyNewReleases: Boolean = _listenerSettings.value.notifyNewReleases,
-        notifyWeeklyCharts: Boolean = _listenerSettings.value.notifyWeeklyCharts
+        audioQuality: String = listenerSettings.value.audioQuality,
+        crossfadeSeconds: Int = listenerSettings.value.crossfadeSeconds,
+        isAutoplayEnabled: Boolean = listenerSettings.value.isAutoplayEnabled,
+        isDownloadWifiOnly: Boolean = listenerSettings.value.isDownloadWifiOnly,
+        isPrivateSession: Boolean = listenerSettings.value.isPrivateSession,
+        isShareListeningActivity: Boolean = listenerSettings.value.isShareListeningActivity,
+        notifyNewReleases: Boolean = listenerSettings.value.notifyNewReleases,
+        notifyWeeklyCharts: Boolean = listenerSettings.value.notifyWeeklyCharts
     ) {
         val updated = ListenerSettings(
             audioQuality = audioQuality,
@@ -1244,21 +1301,32 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             isShareListeningActivity = isShareListeningActivity,
             notifyNewReleases = notifyNewReleases,
             notifyWeeklyCharts = notifyWeeklyCharts,
-            isVipSubscriptionActive = _listenerSettings.value.isVipSubscriptionActive
+            isVipSubscriptionActive = listenerSettings.value.isVipSubscriptionActive
         )
-        _listenerSettings.value = updated
-        val uid = currentUser.value?.id
-        repository.sessionManager.saveListenerSettings(uid, updated)
-        showToast("Playback preferences saved.")
+        viewModelScope.launch {
+            val res = repository.saveListenerSettings(updated)
+            if (res.isSuccess) {
+                showToast("Playback preferences saved.")
+            } else {
+                showToast("Failed to save preferences: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun toggleVipSubscription() {
-        val curr = _listenerSettings.value.isVipSubscriptionActive
-        val updated = _listenerSettings.value.copy(isVipSubscriptionActive = !curr)
-        _listenerSettings.value = updated
-        val uid = currentUser.value?.id
-        repository.sessionManager.saveListenerSettings(uid, updated)
-        showToast(if (!curr) "VIP Ad-Free Pass activated!" else "VIP Pass cancelled.")
+        val curr = listenerSettings.value
+        if (curr.isVipSubscriptionActive) {
+            viewModelScope.launch {
+                val res = repository.saveListenerSettings(curr.copy(isVipSubscriptionActive = false))
+                if (res.isSuccess) {
+                    showToast("VIP Pass cancelled.")
+                } else {
+                    showToast("Failed to update subscription: ${res.exceptionOrNull()?.message}")
+                }
+            }
+        } else {
+            showToast("Complete the MK 2,500 PayChangu VIP Pass payment to activate ad-free streaming.")
+        }
     }
 
     fun changeUserPassword(oldPass: String, newPass: String, onResult: (Boolean, String) -> Unit) {
@@ -1266,8 +1334,17 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             onResult(false, "Password must be at least 6 characters")
             return
         }
-        showToast("Password updated successfully.")
-        onResult(true, "Password changed.")
+        viewModelScope.launch {
+            val res = repository.updatePassword(newPass)
+            if (res.isSuccess) {
+                showToast("Password updated successfully.")
+                onResult(true, "Password changed.")
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Failed to update password."
+                showToast(err)
+                onResult(false, err)
+            }
+        }
     }
 
     // ====================================================================
@@ -1293,7 +1370,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ArtistWallet("default", 142500.0, 0.0, 187500.0, 45000.0))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ArtistWallet("default"))
 
     // Artist Actions
     fun requestMobileMoneyWithdrawal(
@@ -1442,26 +1519,6 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Language & Data Saver Settings
-    private val _selectedLanguage = MutableStateFlow(repository.sessionManager.getSelectedLanguage())
-    val selectedLanguage: StateFlow<String> = _selectedLanguage.asStateFlow()
-
-    fun setAppLanguage(lang: String) {
-        _selectedLanguage.value = lang
-        repository.sessionManager.saveSelectedLanguage(lang)
-        showToast("Language changed to $lang")
-    }
-
-    private val _isDataSaverEnabled = MutableStateFlow(repository.sessionManager.isDataSaverEnabled())
-    val isDataSaverEnabled: StateFlow<Boolean> = _isDataSaverEnabled.asStateFlow()
-
-    fun toggleDataSaver() {
-        val next = !_isDataSaverEnabled.value
-        _isDataSaverEnabled.value = next
-        repository.sessionManager.saveDataSaverEnabled(next)
-        showToast(if (next) "Data Saver enabled (Low bandwidth audio)" else "Data Saver disabled (Full HQ)")
-    }
-
     // ====================================================================
     // ARTIST MONETIZATION APPLICATION & VERIFICATION
     // ====================================================================
@@ -1572,12 +1629,16 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     // Delete Account
     fun deleteUserAccount(onComplete: () -> Unit) {
         viewModelScope.launch {
-            repository.logout()
-            screenStack.clear()
-            screenStack.add(Screen.SignUp)
-            _currentScreen.value = Screen.SignUp
-            showToast("Account deleted successfully.")
-            onComplete()
+            val res = repository.deleteOwnAccount()
+            if (res.isSuccess) {
+                screenStack.clear()
+                screenStack.add(Screen.SignUp)
+                _currentScreen.value = Screen.SignUp
+                showToast("Account permanently deleted.")
+                onComplete()
+            } else {
+                showToast("Account deletion failed: ${res.exceptionOrNull()?.message}")
+            }
         }
     }
 

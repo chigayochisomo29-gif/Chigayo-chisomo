@@ -30,7 +30,11 @@ data class VerificationRequest(
     val amountKwk: Int = 3000,
     val proofNote: String = "",
     val submittedAt: String,
-    val status: VerificationStatus = VerificationStatus.PENDING
+    val status: VerificationStatus = VerificationStatus.PENDING,
+    val rejectionReason: String? = null,
+    val reviewedByAdminId: String? = null,
+    val reviewedAt: String? = null,
+    val paychanguTxRef: String? = null
 )
 
 enum class VerificationStatus {
@@ -59,8 +63,8 @@ data class Artist(
     val avatarUrl: String? = null,
     val bannerUrl: String? = null,
     val verified: Boolean = false,
-    val followersCount: Int = 12500,
-    val monthlyListeners: Int = 45000,
+    val followersCount: Int = 0,
+    val monthlyListeners: Int = 0,
     val primaryGenre: String = "Afro-Pop",
     val topCity: String = "Blantyre",
     val isFollowed: Boolean = false,
@@ -99,8 +103,8 @@ data class Song(
     val coverUrl: String? = null,
     val audioUrl: String,
     val durationSeconds: Int = 210,
-    val playsCount: Long = 18450,
-    val likesCount: Int = 1420,
+    val playsCount: Long = 0,
+    val likesCount: Int = 0,
     val isLiked: Boolean = false,
     val isOfflineDownloaded: Boolean = false,
     val localFilePath: String? = null,
@@ -365,12 +369,12 @@ data class GenreItem(
 )
 
 data class AdminPlatformStats(
-    val totalUsers: Int = 8940,
-    val totalArtists: Int = 342,
-    val totalSongs: Int = 1280,
-    val totalStreams: Long = 428900,
-    val pendingApprovals: Int = 4,
-    val totalVerificationsRevenueMwk: Int = 78000
+    val totalUsers: Int = 0,
+    val totalArtists: Int = 0,
+    val totalSongs: Int = 0,
+    val totalStreams: Long = 0,
+    val pendingApprovals: Int = 0,
+    val totalVerificationsRevenueMwk: Int = 0
 )
 
 data class AdminUser(
@@ -439,9 +443,9 @@ data class AdMobConfig(
     val bannerAdUnitId: String = "ca-app-pub-1000215601760664/6465692106",
     val interstitialAdUnitId: String = "ca-app-pub-1000215601760664/6465692106",
     val isAdsEnabled: Boolean = true,
-    val impressionsToday: Int = 1420,
-    val estimatedEarningsMwk: Int = 24500,
-    val sponsorshipRevenueMwk: Int = 180000,
+    val impressionsToday: Int = 0,
+    val estimatedEarningsMwk: Int = 0,
+    val sponsorshipRevenueMwk: Int = 0,
     val safeAdFilterStrict: Boolean = true,
     val maxAdContentRating: String = "G",
     val blockedSensualCategories: List<String> = listOf("Adult & Suggestive", "Sensual Content", "Dating & Romance", "Gambling & Betting")
@@ -459,26 +463,13 @@ data class WeeklyStreamPoint(
 )
 
 data class InsightSummary(
-    val totalStreams: Long = 48210,
-    val totalMinutesListened: Long = 168735,
+    val totalStreams: Long = 0,
+    val totalMinutesListened: Long = 0,
     val favoriteGenre: String = "Afro-Pop",
-    val topArtistName: String = "Driemo",
-    val estimatedEarningsMwK: String = "MK 142,500",
-    val topCities: List<MalawiSoundscapeCity> = listOf(
-        MalawiSoundscapeCity("Lilongwe", 46, "Afro-Pop & Gospel"),
-        MalawiSoundscapeCity("Blantyre", 38, "Dancehall & Hip-Hop"),
-        MalawiSoundscapeCity("Mzuzu", 11, "Traditional & Acoustic"),
-        MalawiSoundscapeCity("Zomba", 5, "Urban R&B")
-    ),
-    val weeklyTrends: List<WeeklyStreamPoint> = listOf(
-        WeeklyStreamPoint("Mon", 4200),
-        WeeklyStreamPoint("Tue", 5100),
-        WeeklyStreamPoint("Wed", 6800),
-        WeeklyStreamPoint("Thu", 5900),
-        WeeklyStreamPoint("Fri", 9400),
-        WeeklyStreamPoint("Sat", 11200),
-        WeeklyStreamPoint("Sun", 8600)
-    )
+    val topArtistName: String = "None",
+    val estimatedEarningsMwK: String = "MK 0",
+    val topCities: List<MalawiSoundscapeCity> = emptyList(),
+    val weeklyTrends: List<WeeklyStreamPoint> = emptyList()
 )
 
 data class ArtistMessage(
@@ -504,10 +495,27 @@ enum class MessageCategory {
 }
 
 data class ArtistPaymentSettings(
-    val airtelMoneyPhone: String = "0991234567",
-    val tnmMpambaPhone: String = "0881234567",
-    val availableBalanceMwk: Long = 142500L,
+    val airtelMoneyPhone: String = "",
+    val tnmMpambaPhone: String = "",
+    val availableBalanceMwk: Long = 0L,
     val pendingWithdrawalsMwk: Long = 0L
+)
+
+data class ArtistPrivacySettings(
+    val isProfilePublic: Boolean = true,
+    val notifyStreamMilestones: Boolean = true,
+    val notifyRoyaltyPayouts: Boolean = true
+)
+
+data class UserNotification(
+    val id: String,
+    val userId: String,
+    val title: String,
+    val message: String,
+    val type: String = "SYSTEM",
+    val referenceId: String? = null,
+    val isRead: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 data class ListenerSettings(

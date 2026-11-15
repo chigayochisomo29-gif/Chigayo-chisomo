@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -34,8 +35,15 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     private val viewModel: ZestViewModel by viewModels()
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.handleOAuthCallbackUri(intent.data)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        viewModel.handleOAuthCallbackUri(intent?.data)
         enableEdgeToEdge()
         setContent {
             val isDarkTheme by viewModel.isDarkTheme.collectAsState()
@@ -168,7 +176,7 @@ class MainActivity : ComponentActivity() {
                             is Screen.ArtistDetail -> ArtistProfileScreen(artistId = screen.artistId, viewModel = viewModel)
                             is Screen.Login -> SignInScreen(viewModel = viewModel)
                             is Screen.SignUp -> SignUpScreen(viewModel = viewModel)
-                            is Screen.VerifyOtp -> VerifyOtpScreen(email = screen.email, viewModel = viewModel)
+                            is Screen.VerifyOtp -> VerifyOtpScreen(email = screen.email, flowType = screen.flowType, viewModel = viewModel)
                             is Screen.UploadMusic -> UploadMusicScreen(viewModel = viewModel)
                             is Screen.PlatformRevenue -> PlatformRevenueScreen(viewModel = viewModel)
                             is Screen.Wallet -> CreatorEarningsScreen(viewModel = viewModel)

@@ -2,17 +2,19 @@ package com.example.data.session
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.data.model.ArtistPaymentSettings
+import com.example.data.model.ArtistPrivacySettings
+import com.example.data.model.ListenerSettings
 import com.example.data.model.User
 import com.example.data.model.UserRole
-import com.example.data.model.ListenerSettings
-import com.example.data.model.ArtistPaymentSettings
+import com.example.data.supabase.SupabaseAuthSession
 import com.example.data.supabase.SupabaseConfig
 
 class SessionManager(private val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
-    fun setSupabaseConfig(url: String, anonKey: String) {
-        SupabaseConfig.saveConfig(context, url, anonKey)
+    fun setSupabaseConfig(url: String, anonKey: String, googleWebClientId: String? = null) {
+        SupabaseConfig.saveConfig(context, url, anonKey, googleWebClientId)
     }
 
     companion object {
@@ -26,9 +28,25 @@ class SessionManager(private val context: Context) {
         private const val KEY_ROLE = "user_role"
         private const val KEY_BIO = "user_bio"
         private const val KEY_AUTH_TOKEN = "user_auth_token"
+        private const val KEY_REFRESH_TOKEN = "user_refresh_token"
+        private const val KEY_EXPIRES_AT = "user_token_expires_at"
+        private const val KEY_AUTH_PROVIDER = "user_auth_provider"
         private const val KEY_IS_VERIFIED = "user_is_verified"
         private const val KEY_IS_DARK_THEME = "user_is_dark_theme"
         private const val KEY_ADS_ENABLED = "user_ads_enabled"
+        private const val KEY_OAUTH_PKCE_VERIFIER = "oauth_pkce_verifier"
+        private const val KEY_OAUTH_PENDING_ROLE = "oauth_pending_role"
+        const val DEFAULT_OTP_EXPIRY_SECONDS = 600L
+    }
+
+    fun saveAuthSession(session: SupabaseAuthSession) {
+        saveUserSession(session.user)
+        prefs.edit()
+            .putString(KEY_AUTH_TOKEN, session.accessToken)
+            .putString(KEY_REFRESH_TOKEN, session.refreshToken)
+            .putLong(KEY_EXPIRES_AT, session.expiresAtMillis)
+            .putString(KEY_AUTH_PROVIDER, session.authProvider)
+            .apply()
     }
 
     fun saveUserSession(user: User) {
@@ -73,6 +91,18 @@ class SessionManager(private val context: Context) {
         )
     }
 
+    fun getRefreshToken(): String? = prefs.getString(KEY_REFRESH_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    fun getTokenExpiresAt(): Long = prefs.getLong(KEY_EXPIRES_AT, 0L)
+
+    fun getAuthProvider(): String = prefs.getString(KEY_AUTH_PROVIDER, "email") ?: "email"
+
+    fun isSessionNearExpiry(bufferMillis: Long = 120_000L): Boolean {
+        val expiresAt = getTokenExpiresAt()
+        if (expiresAt <= 0L) return false
+        return System.currentTimeMillis() + bufferMillis >= expiresAt
+    }
+
     fun clearSession() {
         prefs.edit()
             .remove(KEY_ID)
@@ -84,8 +114,31 @@ class SessionManager(private val context: Context) {
             .remove(KEY_ROLE)
             .remove(KEY_BIO)
             .remove(KEY_AUTH_TOKEN)
+            .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_EXPIRES_AT)
+            .remove(KEY_AUTH_PROVIDER)
             .remove(KEY_IS_VERIFIED)
+            .remove(KEY_OAUTH_PKCE_VERIFIER)
+            .remove(KEY_OAUTH_PENDING_ROLE)
             .apply()
+    }
+
+    fun saveOAuthPkceState(codeVerifier: String, preferredRole: UserRole) {
+        prefs.edit()
+            .putString(KEY_OAUTH_PKCE_VERIFIER, codeVerifier)
+            .putString(KEY_OAUTH_PENDING_ROLE, preferredRole.name)
+            .apply()
+    }
+
+    fun consumeOAuthPkceState(): Pair<String, UserRole>? {
+        val verifier = prefs.getString(KEY_OAUTH_PKCE_VERIFIER, null)?.takeIf { it.isNotBlank() } ?: return null
+        val roleStr = prefs.getString(KEY_OAUTH_PENDING_ROLE, UserRole.LISTENER.name) ?: UserRole.LISTENER.name
+        val role = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.LISTENER)
+        prefs.edit()
+            .remove(KEY_OAUTH_PKCE_VERIFIER)
+            .remove(KEY_OAUTH_PENDING_ROLE)
+            .apply()
+        return verifier to role
     }
 
     var isDarkTheme: Boolean
@@ -117,7 +170,8 @@ class SessionManager(private val context: Context) {
 
     fun getListenerSettings(userId: String?): ListenerSettings {
         val key = if (userId.isNullOrBlank()) "settings_listener_default" else "settings_listener_$userId"
-        val raw = prefs.getString(key, null) ?: prefs.getString("settings_listener_default", null)
+        val raw = prefs.getString(key, null)
+            ?: if (userId.isNullOrBlank()) prefs.getString("settings_listener_default", null) else null
         if (raw.isNullOrBlank()) return ListenerSettings()
         return try {
             val json = org.json.JSONObject(raw)
@@ -132,7 +186,7 @@ class SessionManager(private val context: Context) {
                 notifyWeeklyCharts = json.optBoolean("notifyWeeklyCharts", true),
                 isVipSubscriptionActive = json.optBoolean("isVipSubscriptionActive", false)
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             ListenerSettings()
         }
     }
@@ -150,18 +204,45 @@ class SessionManager(private val context: Context) {
 
     fun getArtistPaymentSettings(artistId: String?): ArtistPaymentSettings {
         val key = if (artistId.isNullOrBlank()) "settings_payment_default" else "settings_payment_$artistId"
-        val raw = prefs.getString(key, null) ?: prefs.getString("settings_payment_default", null)
+        val raw = prefs.getString(key, null)
+            ?: if (artistId.isNullOrBlank()) prefs.getString("settings_payment_default", null) else null
         if (raw.isNullOrBlank()) return ArtistPaymentSettings()
         return try {
             val json = org.json.JSONObject(raw)
             ArtistPaymentSettings(
-                airtelMoneyPhone = json.optString("airtelMoneyPhone", "0991234567"),
-                tnmMpambaPhone = json.optString("tnmMpambaPhone", "0881234567"),
-                availableBalanceMwk = json.optLong("availableBalanceMwk", 142500L),
+                airtelMoneyPhone = json.optString("airtelMoneyPhone", ""),
+                tnmMpambaPhone = json.optString("tnmMpambaPhone", ""),
+                availableBalanceMwk = json.optLong("availableBalanceMwk", 0L),
                 pendingWithdrawalsMwk = json.optLong("pendingWithdrawalsMwk", 0L)
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             ArtistPaymentSettings()
+        }
+    }
+
+    fun saveArtistPrivacySettings(artistId: String?, settings: ArtistPrivacySettings) {
+        val key = if (artistId.isNullOrBlank()) "settings_artist_privacy_default" else "settings_artist_privacy_$artistId"
+        val json = org.json.JSONObject().apply {
+            put("isProfilePublic", settings.isProfilePublic)
+            put("notifyStreamMilestones", settings.notifyStreamMilestones)
+            put("notifyRoyaltyPayouts", settings.notifyRoyaltyPayouts)
+        }
+        prefs.edit().putString(key, json.toString()).apply()
+    }
+
+    fun getArtistPrivacySettings(artistId: String?): ArtistPrivacySettings {
+        val key = if (artistId.isNullOrBlank()) "settings_artist_privacy_default" else "settings_artist_privacy_$artistId"
+        val raw = prefs.getString(key, null)
+        if (raw.isNullOrBlank()) return ArtistPrivacySettings()
+        return try {
+            val json = org.json.JSONObject(raw)
+            ArtistPrivacySettings(
+                isProfilePublic = json.optBoolean("isProfilePublic", true),
+                notifyStreamMilestones = json.optBoolean("notifyStreamMilestones", true),
+                notifyRoyaltyPayouts = json.optBoolean("notifyRoyaltyPayouts", true)
+            )
+        } catch (_: Exception) {
+            ArtistPrivacySettings()
         }
     }
 
@@ -182,180 +263,66 @@ class SessionManager(private val context: Context) {
     }
 
     fun updateUserCredentialsProfile(user: User) {
-        val cleanEmail = user.email.lowercase().trim()
-        val stored = prefs.getString("cred_$cleanEmail", null) ?: return
-        try {
-            val json = org.json.JSONObject(stored).apply {
-                put("fullName", user.fullName)
-                put("username", user.username)
-                put("bio", user.bio)
-                put("avatarUrl", user.avatarUrl ?: "")
-                put("coverUrl", user.coverUrl ?: "")
-                put("isVerified", user.isVerified || user.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(cleanEmail))
-            }
-            prefs.edit().putString("cred_$cleanEmail", json.toString()).apply()
-        } catch (e: Exception) {
-            // Ignore
-        }
+        // Profile updates persist via saveUserSession and Supabase profiles table
+        saveUserSession(user)
     }
 
     // ========================================================================
-    // CREDENTIAL REGISTRY & EXACT PASSWORD VERIFICATION
+    // OTP COUNTDOWN METADATA (CLIENT UI ONLY - NEVER STORES OR BYPASSES OTP)
     // ========================================================================
-    fun registerUserCredentials(email: String, password: String, user: User) {
+    fun storePendingOtpMeta(email: String, fullName: String, role: UserRole, ttlSeconds: Long = DEFAULT_OTP_EXPIRY_SECONDS) {
         val cleanEmail = email.lowercase().trim()
+        val expiresAt = System.currentTimeMillis() + ttlSeconds * 1000L
         val json = org.json.JSONObject().apply {
-            put("password", password)
-            put("id", user.id)
-            put("fullName", user.fullName)
-            put("username", user.username)
-            put("role", user.role.name)
-            put("avatarUrl", user.avatarUrl ?: "")
-            put("coverUrl", user.coverUrl ?: "")
-            put("bio", user.bio)
-            put("isVerified", user.isVerified || user.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(cleanEmail))
-            put("registeredAt", System.currentTimeMillis())
-        }
-        prefs.edit().putString("cred_$cleanEmail", json.toString()).apply()
-    }
-
-    fun hasRegisteredAccount(email: String): Boolean {
-        val cleanEmail = email.lowercase().trim()
-        if (SupabaseConfig.isOwnerEmail(cleanEmail)) return true
-        if (cleanEmail == "driemo.official@gmail.com") return true
-        return prefs.contains("cred_$cleanEmail")
-    }
-
-    fun verifyUserCredentials(email: String, passwordAttempt: String): Result<User> {
-        val cleanEmail = email.lowercase().trim()
-        val isMasterOwner = SupabaseConfig.isOwnerEmail(cleanEmail)
-
-        // Master Administrator Password Verification
-        if (isMasterOwner) {
-            val stored = prefs.getString("cred_$cleanEmail", null)
-            val matchesCustom = stored != null && org.json.JSONObject(stored).optString("password") == passwordAttempt
-            val matchesDefault = SupabaseConfig.isOwnerPassword(passwordAttempt)
-            if (!matchesCustom && !matchesDefault) {
-                return Result.failure(
-                    IllegalArgumentException("Incorrect password for Master Administrator. The password must match your admin credentials.")
-                )
-            }
-            val adminUser = User(
-                id = "u_master_owner",
-                email = cleanEmail,
-                fullName = "Platform Owner (Chisomo)",
-                role = UserRole.ADMIN,
-                isVerified = true,
-                bio = "Master Platform Administrator of Zest Media Malawi"
-            )
-            return Result.success(adminUser)
-        }
-
-        // Pre-seeded Malawian Artist (Driemo)
-        if (cleanEmail == "driemo.official@gmail.com") {
-            val stored = prefs.getString("cred_$cleanEmail", null)
-            val valid = (stored != null && org.json.JSONObject(stored).optString("password") == passwordAttempt) ||
-                    passwordAttempt == "driemo2026" || passwordAttempt == "123456"
-            if (!valid) {
-                return Result.failure(
-                    IllegalArgumentException("Incorrect password for Driemo account. Please enter the same password set during registration.")
-                )
-            }
-            return Result.success(
-                User(id = "a_01", email = cleanEmail, fullName = "Shafik Driemo", role = UserRole.ARTIST, isVerified = true)
-            )
-        }
-
-        // General Registered User Verification
-        val stored = prefs.getString("cred_$cleanEmail", null)
-            ?: return Result.failure(
-                IllegalArgumentException("No Zest Media account found with email '$cleanEmail'. Please sign up first.")
-            )
-
-        val json = org.json.JSONObject(stored)
-        val registeredPass = json.optString("password")
-        if (registeredPass != passwordAttempt) {
-            return Result.failure(
-                IllegalArgumentException("Incorrect password. The password must match the one entered during account registration.")
-            )
-        }
-
-        val user = User(
-            id = json.optString("id", "u_${System.currentTimeMillis()}"),
-            email = cleanEmail,
-            fullName = json.optString("fullName", cleanEmail.substringBefore("@")),
-            username = json.optString("username", cleanEmail.substringBefore("@")),
-            role = runCatching { UserRole.valueOf(json.optString("role")) }.getOrDefault(UserRole.LISTENER),
-            avatarUrl = json.optString("avatarUrl").ifBlank { null },
-            coverUrl = json.optString("coverUrl").ifBlank { null },
-            bio = json.optString("bio", ""),
-            isVerified = json.optBoolean("isVerified", false)
-        )
-        return Result.success(user)
-    }
-
-    // ========================================================================
-    // EMAIL REGISTRATION OTP DISPATCH & VERIFICATION
-    // ========================================================================
-    fun storePendingEmailOtp(email: String, otp: String, pass: String, fullName: String, role: UserRole) {
-        val cleanEmail = email.lowercase().trim()
-        val json = org.json.JSONObject().apply {
-            put("otp", otp)
-            put("password", pass)
             put("fullName", fullName)
             put("role", role.name)
-            put("timestamp", System.currentTimeMillis())
+            put("expiresAt", expiresAt)
         }
-        prefs.edit().putString("pending_otp_$cleanEmail", json.toString()).apply()
+        prefs.edit().putString("otp_meta_$cleanEmail", json.toString()).apply()
     }
 
-    fun getPendingOtp(email: String): String? {
+    fun getPendingOtpMeta(email: String): Pair<UserRole, Long> {
         val cleanEmail = email.lowercase().trim()
-        val stored = prefs.getString("pending_otp_$cleanEmail", null) ?: return null
-        return org.json.JSONObject(stored).optString("otp", null)
+        val raw = prefs.getString("otp_meta_$cleanEmail", null)
+            ?: return UserRole.LISTENER to DEFAULT_OTP_EXPIRY_SECONDS
+        return try {
+            val json = org.json.JSONObject(raw)
+            val role = runCatching { UserRole.valueOf(json.optString("role")) }.getOrDefault(UserRole.LISTENER)
+            val expiresAt = json.optLong("expiresAt", 0L)
+            val remSec = ((expiresAt - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+            role to remSec
+        } catch (_: Exception) {
+            UserRole.LISTENER to DEFAULT_OTP_EXPIRY_SECONDS
+        }
     }
 
-    fun verifyPendingEmailOtp(email: String, otpAttempt: String): Result<User> {
+    fun clearPendingOtpMeta(email: String) {
         val cleanEmail = email.lowercase().trim()
-        val stored = prefs.getString("pending_otp_$cleanEmail", null)
-            ?: return Result.failure(IllegalArgumentException("No pending OTP request found for '$cleanEmail'. Please register again."))
+        prefs.edit().remove("otp_meta_$cleanEmail").apply()
+    }
 
-        val json = org.json.JSONObject(stored)
-        val correctOtp = json.optString("otp")
-        val timestamp = json.optLong("timestamp")
-
-        // 10-minute expiry
-        if (System.currentTimeMillis() - timestamp > 10 * 60 * 1000L) {
-            prefs.edit().remove("pending_otp_$cleanEmail").apply()
-            return Result.failure(IllegalArgumentException("Verification code has expired. Please request a new OTP."))
+    /**
+     * Emergency bootstrap login for Master Administrator ONLY when Supabase keys are not yet configured,
+     * allowing the platform owner to open Master Admin -> Supabase Live to set credentials.
+     */
+    fun verifyMasterAdminBootstrap(email: String, passwordAttempt: String): Result<User> {
+        val cleanEmail = email.lowercase().trim()
+        if (!SupabaseConfig.isOwnerEmail(cleanEmail) || !SupabaseConfig.isOwnerPassword(passwordAttempt)) {
+            return Result.failure(
+                IllegalStateException(
+                    "Supabase Auth is not configured yet. Add SUPABASE_ANON_KEY in AI Studio Secrets or sign in as Master Administrator to configure it."
+                )
+            )
         }
-
-        if (correctOtp != otpAttempt.trim()) {
-            return Result.failure(IllegalArgumentException("Invalid 6-digit OTP code. Please check your email inbox and enter the code sent to you."))
-        }
-
-        val pass = json.optString("password")
-        val fullName = json.optString("fullName")
-        val role = runCatching { UserRole.valueOf(json.optString("role")) }.getOrDefault(UserRole.LISTENER)
-        val isOwner = SupabaseConfig.isOwnerEmail(cleanEmail)
-
-        val newUser = User(
-            id = "u_${System.currentTimeMillis()}",
+        val adminUser = User(
+            id = "u_master_owner",
             email = cleanEmail,
-            fullName = fullName,
+            fullName = "Platform Owner (Chisomo)",
             username = cleanEmail.substringBefore("@"),
-            role = if (isOwner) UserRole.ADMIN else role,
-            isVerified = isOwner || role == UserRole.ADMIN
+            role = UserRole.ADMIN,
+            isVerified = true,
+            bio = "Master Platform Administrator of Zest Media Malawi"
         )
-
-        // Register credentials permanently so future logins require the same password!
-        registerUserCredentials(cleanEmail, pass, newUser)
-        // Clear pending OTP
-        prefs.edit().remove("pending_otp_$cleanEmail").apply()
-        // Save active user session
-        saveUserSession(newUser)
-
-        return Result.success(newUser)
+        return Result.success(adminUser)
     }
 }
-

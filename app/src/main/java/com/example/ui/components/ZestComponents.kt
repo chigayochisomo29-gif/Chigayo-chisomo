@@ -237,7 +237,12 @@ fun VerifiedBadge(
 @Composable
 fun VerificationSubscriptionDialog(
     viewModel: ZestViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    purpose: String = "VERIFICATION_BADGE",
+    amountMwk: Int = 3000,
+    dialogTitle: String = "Get Blue Verification Badge",
+    subtitleText: String = "Pay instantly via PayChangu (Airtel Money, TNM Mpamba, or Card) or submit manual proof.",
+    verifyButtonLabel: String = "Verify Payment & Activate Badge"
 ) {
     val user by viewModel.currentUser.collectAsState()
     VerificationSubscriptionDialog(
@@ -247,7 +252,12 @@ fun VerificationSubscriptionDialog(
             viewModel.submitVerificationRequest(method, phone, name, ref, note)
             onDismiss()
         },
-        viewModel = viewModel
+        viewModel = viewModel,
+        purpose = purpose,
+        amountMwk = amountMwk,
+        dialogTitle = dialogTitle,
+        subtitleText = subtitleText,
+        verifyButtonLabel = verifyButtonLabel
     )
 }
 
@@ -256,7 +266,12 @@ fun VerificationSubscriptionDialog(
     user: User? = null,
     onDismiss: () -> Unit,
     onSubmitProof: (paymentMethod: String, senderPhone: String, senderName: String, transactionRef: String, proofNote: String) -> Unit,
-    viewModel: ZestViewModel? = null
+    viewModel: ZestViewModel? = null,
+    purpose: String = "VERIFICATION_BADGE",
+    amountMwk: Int = 3000,
+    dialogTitle: String = "Get Blue Verification Badge",
+    subtitleText: String = "Pay instantly via PayChangu (Airtel Money, TNM Mpamba, or Card) or submit manual proof.",
+    verifyButtonLabel: String = "Verify Payment & Activate Badge"
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -277,13 +292,15 @@ fun VerificationSubscriptionDialog(
     var transactionRef by remember { mutableStateOf("") }
     var proofNote by remember { mutableStateOf("") }
 
+    val formattedAmount = remember(amountMwk) { "MK %,d".format(amountMwk) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Verified, null, tint = ZestCyan)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Get Blue Verification Badge", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(dialogTitle, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             }
         },
         text = {
@@ -304,18 +321,18 @@ fun VerificationSubscriptionDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Subscription Fee:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            Text("MK 3,000", color = ZestGreen, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                            Text(formattedAmount, color = ZestGreen, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            "Pay instantly via PayChangu (Airtel Money, TNM Mpamba, or Card) or submit manual proof.",
+                            subtitleText,
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                if (viewModel != null) {
+                if (viewModel != null && purpose == "VERIFICATION_BADGE") {
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -360,7 +377,7 @@ fun VerificationSubscriptionDialog(
                                 color = if (PayChanguConfig.isConfigured) NeonEmerald else ZestAmber
                             )
                             Text(
-                                text = "MK 3,000 MWK",
+                                text = "$formattedAmount MWK",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ZestCyan
@@ -433,6 +450,7 @@ fun VerificationSubscriptionDialog(
                             isPayChanguBusy = true
                             payChanguStatusMessage = "Sending PayChangu Mobile Money prompt..."
                             viewModel.initiatePayChanguDirectVerificationCharge(
+                                purpose = purpose,
                                 provider = directProvider,
                                 mobile = payChanguMobile
                             ) { ok, chargeId, msg ->
@@ -449,7 +467,7 @@ fun VerificationSubscriptionDialog(
                             .fillMaxWidth()
                             .testTag("paychangu_direct_charge_btn")
                     ) {
-                        Text("Send MK 3,000 Mobile Prompt", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Send $formattedAmount Mobile Prompt", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -464,7 +482,7 @@ fun VerificationSubscriptionDialog(
                         onClick = {
                             isPayChanguBusy = true
                             payChanguStatusMessage = "Creating PayChangu checkout session..."
-                            viewModel.startPayChanguVerificationCheckout { ok, checkoutUrl, refOrErr ->
+                            viewModel.startPayChanguVerificationCheckout(purpose = purpose) { ok, checkoutUrl, refOrErr ->
                                 isPayChanguBusy = false
                                 if (ok && !checkoutUrl.isNullOrBlank()) {
                                     activePayChanguRef = refOrErr
@@ -487,7 +505,7 @@ fun VerificationSubscriptionDialog(
                     ) {
                         Icon(Icons.Default.OpenInBrowser, null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Pay MK 3,000 via PayChangu Checkout", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Pay $formattedAmount via PayChangu Checkout", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
 
                     if (!activePayChanguRef.isNullOrBlank()) {
@@ -499,7 +517,7 @@ fun VerificationSubscriptionDialog(
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text(
-                                    text = "Transaction Ref: ${activePayChanguRef}",
+                                    text = "Transaction Ref: $activePayChanguRef",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
                                     color = ZestCyan
@@ -512,6 +530,7 @@ fun VerificationSubscriptionDialog(
                                         isPayChanguBusy = true
                                         payChanguStatusMessage = "Verifying with PayChangu..."
                                         viewModel.verifyPayChanguVerificationPayment(
+                                            purpose = purpose,
                                             referenceId = ref,
                                             isDirectCharge = activeRefIsDirect,
                                             paymentMethodLabel = if (activeRefIsDirect) directProvider.displayName else "PayChangu Checkout",
@@ -527,7 +546,7 @@ fun VerificationSubscriptionDialog(
                                         .fillMaxWidth()
                                         .testTag("paychangu_verify_btn")
                                 ) {
-                                    Text("Verify Payment & Activate Badge", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text(verifyButtonLabel, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -802,7 +821,8 @@ fun SponsoredAdBannerCard(
     modifier: Modifier = Modifier
 ) {
     val adConfig by viewModel.adConfig.collectAsState()
-    if (!adConfig.isAdsEnabled) return
+    val listenerSettings by viewModel.listenerSettings.collectAsState()
+    if (!adConfig.isAdsEnabled || listenerSettings.isVipSubscriptionActive) return
 
     LaunchedEffect(Unit) {
         viewModel.recordAdImpression()

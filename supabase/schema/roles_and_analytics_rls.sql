@@ -29,12 +29,12 @@ ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Admins have full access to all profiles"
 ON public.profiles FOR ALL
 USING (
-    auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com'
-    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'admin'
+    LOWER(auth.jwt() ->> 'email') = 'chigayochisomo29@gmail.com'
+    OR auth.role() = 'service_role'
 )
 WITH CHECK (
-    auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com'
-    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'admin'
+    LOWER(auth.jwt() ->> 'email') = 'chigayochisomo29@gmail.com'
+    OR auth.role() = 'service_role'
 );
 
 CREATE POLICY "Users can view their own profile"
@@ -81,8 +81,8 @@ ALTER TABLE public.artists ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Admin has full access to artists"
 ON public.artists FOR ALL
 USING (
-    auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com'
-    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'admin'
+    LOWER(auth.jwt() ->> 'email') = 'chigayochisomo29@gmail.com'
+    OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role = 'admin'::public.app_role)
 );
 
 CREATE POLICY "Public can view basic artist profiles for streaming"
@@ -112,8 +112,8 @@ ALTER TABLE public.artist_analytics ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Admin full access to all artist analytics"
 ON public.artist_analytics FOR ALL
 USING (
-    auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com'
-    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'admin'
+    LOWER(auth.jwt() ->> 'email') = 'chigayochisomo29@gmail.com'
+    OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role = 'admin'::public.app_role)
 );
 
 -- Crucial Privacy: Artist A cannot see Artist B's analytics!
@@ -146,8 +146,8 @@ ALTER TABLE public.admin_platform_analytics ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Admin only access to platform analytics"
 ON public.admin_platform_analytics FOR ALL
 USING (
-    auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com'
-    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'admin'
+    LOWER(auth.jwt() ->> 'email') = 'chigayochisomo29@gmail.com'
+    OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role = 'admin'::public.app_role)
 );
 
 -- 5. User & Artist Settings Table
@@ -174,8 +174,8 @@ ALTER TABLE public.account_settings ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Admin has full access to settings"
 ON public.account_settings FOR ALL
 USING (
-    auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com'
-    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'admin'
+    LOWER(auth.jwt() ->> 'email') = 'chigayochisomo29@gmail.com'
+    OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role = 'admin'::public.app_role)
 );
 
 CREATE POLICY "Users can view and update their own settings only"

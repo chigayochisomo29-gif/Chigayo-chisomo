@@ -248,9 +248,9 @@ fun PlatformRevenueScreen(
                                 color = if (PayChanguConfig.isPublicKeyConfigured) NeonEmerald else ZestAmber
                             )
                             Text(
-                                text = if (PayChanguConfig.isSecretKeyConfigured) "Secret Key: Active" else "Secret Key: Missing in Secrets",
+                                text = if (PayChanguConfig.isServerSecretConfigured) "Backend Secret: Active" else "Backend Secret: Edge Function Managed",
                                 fontSize = 11.sp,
-                                color = if (PayChanguConfig.isSecretKeyConfigured) NeonEmerald else ZestAmber
+                                color = if (PayChanguConfig.isServerSecretConfigured) NeonEmerald else ZestCyan
                             )
                         }
 

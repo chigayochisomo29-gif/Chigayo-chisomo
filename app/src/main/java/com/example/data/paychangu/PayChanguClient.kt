@@ -1,14 +1,15 @@
 package com.example.data.paychangu
 
 import com.example.data.model.PayoutDestination
+import com.example.data.supabase.SupabaseConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 data class PayChanguOperator(
@@ -21,7 +22,9 @@ data class PayChanguCheckoutResult(
     val txRef: String,
     val checkoutUrl: String,
     val status: String,
-    val message: String
+    val message: String,
+    val amountMwk: Double = 0.0,
+    val mode: String = "test"
 )
 
 data class PayChanguTransactionResult(
@@ -29,14 +32,20 @@ data class PayChanguTransactionResult(
     val status: String,
     val amountMwk: Double,
     val message: String,
-    val rawStatus: String
+    val rawStatus: String,
+    val verified: Boolean = false
 )
 
 object PayChanguOperatorMatcher {
     fun formatMalawiPhone(rawPhone: String): String {
-        val digitsOnly = rawPhone.replace(" ", "").replace("-", "").trim()
+        val digitsOnly = rawPhone.replace(Regex("[^0-9+]"), "").trim()
         val stripped = digitsOnly.removePrefix("+265").removePrefix("265")
         return if (stripped.startsWith("0")) stripped else "0$stripped"
+    }
+
+    fun isValidMalawiPhone(provider: PayoutDestination, rawPhone: String): Boolean {
+        val formatted = formatMalawiPhone(rawPhone)
+        return formatted.length == 10 && provider.prefixes.any { formatted.startsWith(it) }
     }
 
     fun matchOperatorRefId(
@@ -54,365 +63,329 @@ object PayChanguOperatorMatcher {
     }
 }
 
-class PayChanguClient {
-    private val client = OkHttpClient.Builder()
+/**
+ * Zero-secret PayChangu client: all secret-key operations (checkout, direct mobile money charge,
+ * payment verification, gateway health check, and B2C disbursements) execute exclusively through
+ * authenticated Supabase Edge Functions where server-side payment credentials live.
+ */
+class PayChanguClient(
+    private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
-
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .build(),
+    private val supabaseUrlProvider: () -> String = { SupabaseConfig.supabaseUrl },
+    private val anonKeyProvider: () -> String = { SupabaseConfig.supabaseAnonKey },
+    private val isSupabaseConfiguredProvider: () -> Boolean = { SupabaseConfig.isConfigured }
+) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private fun requireSecretKey(): String? {
-        return if (PayChanguConfig.isSecretKeyConfigured) PayChanguConfig.secretKey else null
+    private fun requireAuthContext(authToken: String?): Result<Pair<String, String>> {
+        if (!isSupabaseConfiguredProvider()) {
+            return Result.failure(
+                IllegalStateException(
+                    "Supabase backend is not configured. Enter SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets."
+                )
+            )
+        }
+        val cleanToken = authToken?.trim().orEmpty()
+        if (cleanToken.isBlank() || cleanToken.startsWith("local_") || cleanToken.startsWith("google_oauth_token_")) {
+            return Result.failure(
+                IllegalStateException("Authenticated Supabase session required before processing PayChangu payments.")
+            )
+        }
+        return Result.success(anonKeyProvider().trim() to cleanToken)
     }
 
-    private fun missingKeysFailure(): Exception {
-        return IllegalStateException(
-            "PayChangu API keys are not configured. Enter PAYCHANGU_PUBLIC_KEY and PAYCHANGU_SECRET_KEY in the AI Studio Secrets panel."
-        )
-    }
+    private fun edgeUrl(fn: String): String =
+        PayChanguConfig.edgeFunctionUrl(fn, supabaseUrlProvider())
 
     /**
-     * Fetches supported Malawian Mobile Money operators and their PayChangu ref_id values.
+     * Admin-only backend check: verifies server-side payment and webhook credentials
+     * on Supabase Edge Functions and fetches active Malawian mobile money operators.
      */
-    suspend fun fetchMobileMoneyOperators(): Result<List<PayChanguOperator>> = withContext(Dispatchers.IO) {
-        val secretKey = requireSecretKey() ?: return@withContext Result.failure(missingKeysFailure())
+    suspend fun checkGatewayStatus(authToken: String?): Result<PayChanguGatewayStatus> = withContext(Dispatchers.IO) {
+        val authRes = requireAuthContext(authToken)
+        if (authRes.isFailure) return@withContext Result.failure(authRes.exceptionOrNull()!!)
+        val (anonKey, jwt) = authRes.getOrThrow()
+
         try {
-            val request = Request.Builder()
-                .url("${PayChanguConfig.BASE_URL}/mobile-money")
+            val req = Request.Builder()
+                .url(edgeUrl("paychangu-status"))
                 .addHeader("Accept", "application/json")
-                .addHeader("Authorization", "Bearer $secretKey")
-                .get()
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $jwt")
+                .addHeader("Content-Type", "application/json")
+                .post("{}".toRequestBody(jsonMediaType))
                 .build()
 
-            client.newCall(request).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(
-                        Exception(extractErrorMessage(body, "PayChangu HTTP ${resp.code}"))
-                    )
-                }
-                val root = JSONObject(body)
-                val dataArr = root.optJSONArray("data") ?: JSONArray()
-                val operators = mutableListOf<PayChanguOperator>()
-                for (i in 0 until dataArr.length()) {
-                    val obj = dataArr.optJSONObject(i) ?: continue
-                    val refId = obj.optString("ref_id").ifBlank { obj.optString("id") }
-                    val name = obj.optString("name", "")
-                    val shortCode = obj.optString("short_code", obj.optString("code", ""))
-                    if (refId.isNotBlank()) {
-                        operators.add(PayChanguOperator(refId = refId, name = name, shortCode = shortCode))
+                val obj = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                val operatorsArr = obj.optJSONArray("operators")
+                val status = PayChanguGatewayStatus(
+                    isConfigured = obj.optBoolean("is_configured", false) || obj.optBoolean("connected", false),
+                    mode = obj.optString("mode", if (PayChanguConfig.isTestMode) "test" else "live"),
+                    publicKeyConfigured = PayChanguConfig.isPublicKeyConfigured || obj.optBoolean("public_key_configured", false),
+                    secretKeyConfigured = obj.optBoolean("secret_key_configured", false),
+                    webhookSecretConfigured = obj.optBoolean("webhook_secret_configured", false),
+                    operatorsCount = operatorsArr?.length() ?: 0,
+                    message = obj.optString("message").ifBlank {
+                        obj.optString("error").ifBlank { "PayChangu Edge Function HTTP ${resp.code}" }
                     }
-                }
-                if (operators.isEmpty()) {
-                    Result.failure(Exception("PayChangu returned no active mobile money operators."))
+                )
+                PayChanguConfig.lastBackendStatus = status
+
+                if (resp.isSuccessful && status.isConfigured) {
+                    Result.success(status)
                 } else {
-                    Result.success(operators)
+                    val friendly = when (resp.code) {
+                        404 -> "Supabase Edge Function 'paychangu-status' is not deployed yet."
+                        424 -> status.message
+                        401, 403 -> obj.optString("error").ifBlank { "Master Admin authentication required for gateway diagnostics." }
+                        else -> status.message
+                    }
+                    Result.failure(IllegalStateException(friendly))
                 }
             }
+        } catch (e: IOException) {
+            Result.failure(IOException("Network error contacting PayChangu backend: ${e.message}", e))
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     /**
-     * Initializes a hosted PayChangu Standard Checkout session (POST /payment).
+     * Initializes a hosted PayChangu Standard Checkout session via Supabase Edge Function `paychangu-checkout`.
      */
     suspend fun initiateStandardCheckout(
-        txRef: String,
-        amountMwk: Double,
-        email: String,
-        firstName: String,
-        lastName: String,
-        title: String,
-        description: String
+        authToken: String?,
+        purpose: String,
+        fullName: String,
+        txRef: String = "ZEST-CHK-${System.currentTimeMillis()}"
     ): Result<PayChanguCheckoutResult> = withContext(Dispatchers.IO) {
-        val secretKey = requireSecretKey() ?: return@withContext Result.failure(missingKeysFailure())
+        val authRes = requireAuthContext(authToken)
+        if (authRes.isFailure) return@withContext Result.failure(authRes.exceptionOrNull()!!)
+        val (anonKey, jwt) = authRes.getOrThrow()
+
         try {
             val payload = JSONObject().apply {
-                put("amount", amountMwk.toLong().toString())
-                put("currency", PayChanguConfig.CURRENCY_MWK)
-                put("email", email.ifBlank { "listener@zestmedia.mw" })
-                put("first_name", firstName.ifBlank { "Zest" })
-                put("last_name", lastName.ifBlank { "User" })
+                put("type", "standard_checkout")
+                put("purpose", purpose)
+                put("full_name", fullName)
                 put("tx_ref", txRef)
-                put("callback_url", PayChanguConfig.CALLBACK_URL)
-                put("return_url", PayChanguConfig.RETURN_URL)
-                put("customization", JSONObject().apply {
-                    put("title", title)
-                    put("description", description)
-                })
             }
-
-            val request = Request.Builder()
-                .url("${PayChanguConfig.BASE_URL}/payment")
+            val req = Request.Builder()
+                .url(edgeUrl("paychangu-checkout"))
                 .addHeader("Accept", "application/json")
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $jwt")
                 .addHeader("Content-Type", "application/json")
-                .addHeader("Authorization", "Bearer $secretKey")
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
 
-            client.newCall(request).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(
-                        Exception(extractErrorMessage(body, "PayChangu checkout failed (${resp.code})"))
+                        Exception(extractErrorMessage(body, "PayChangu checkout failed (HTTP ${resp.code})"))
                     )
                 }
                 val root = JSONObject(body)
-                val data = root.optJSONObject("data") ?: root
-                val checkoutUrl = data.optString("checkout_url")
-                val nestedData = data.optJSONObject("data")
-                val returnedTxRef = nestedData?.optString("tx_ref")?.takeIf { it.isNotBlank() }
-                    ?: data.optString("tx_ref").takeIf { it.isNotBlank() }
-                    ?: txRef
-                val status = root.optString("status", "success")
-                val message = root.optString("message", "PayChangu checkout initialized")
-
+                val checkoutUrl = root.optString("checkout_url")
                 if (checkoutUrl.isBlank()) {
-                    Result.failure(Exception("PayChangu did not return a checkout URL."))
-                } else {
-                    Result.success(
-                        PayChanguCheckoutResult(
-                            txRef = returnedTxRef,
-                            checkoutUrl = checkoutUrl,
-                            status = status,
-                            message = message
-                        )
-                    )
+                    return@withContext Result.failure(Exception("PayChangu backend did not return a checkout URL."))
                 }
+                Result.success(
+                    PayChanguCheckoutResult(
+                        txRef = root.optString("tx_ref", txRef),
+                        checkoutUrl = checkoutUrl,
+                        status = root.optString("status", "pending"),
+                        message = root.optString("message", "Checkout initialized."),
+                        amountMwk = root.optDouble("amount_mwk", 0.0),
+                        mode = root.optString("mode", "test")
+                    )
+                )
             }
+        } catch (e: IOException) {
+            Result.failure(IOException("Network error creating checkout: ${e.message}", e))
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     /**
-     * Collects a direct Mobile Money payment (Airtel Money / TNM Mpamba) via PayChangu.
+     * Collects a direct Mobile Money payment (Airtel Money / TNM Mpamba) via Supabase Edge Function `paychangu-checkout`.
      */
     suspend fun initiateDirectMobileMoneyCharge(
+        authToken: String?,
+        purpose: String,
         provider: PayoutDestination,
         mobile: String,
-        amountMwk: Double,
-        chargeId: String,
-        email: String,
-        firstName: String,
-        lastName: String
+        fullName: String,
+        chargeId: String = "ZEST-DC-${System.currentTimeMillis()}"
     ): Result<PayChanguTransactionResult> = withContext(Dispatchers.IO) {
-        val operatorsRes = fetchMobileMoneyOperators()
-        if (operatorsRes.isFailure) {
-            return@withContext Result.failure(operatorsRes.exceptionOrNull()!!)
-        }
-        val operatorRefId = PayChanguOperatorMatcher.matchOperatorRefId(operatorsRes.getOrThrow(), provider)
-            ?: return@withContext Result.failure(
-                Exception("Could not find ${provider.displayName} operator in PayChangu operator directory.")
+        if (!PayChanguOperatorMatcher.isValidMalawiPhone(provider, mobile)) {
+            return@withContext Result.failure(
+                IllegalArgumentException(
+                    "Invalid ${provider.displayName} number. Use prefix ${provider.prefixes.joinToString("/")} (10 digits)."
+                )
             )
-
-        val secretKey = requireSecretKey() ?: return@withContext Result.failure(missingKeysFailure())
-        val formattedMobile = PayChanguOperatorMatcher.formatMalawiPhone(mobile)
+        }
+        val authRes = requireAuthContext(authToken)
+        if (authRes.isFailure) return@withContext Result.failure(authRes.exceptionOrNull()!!)
+        val (anonKey, jwt) = authRes.getOrThrow()
 
         try {
             val payload = JSONObject().apply {
-                put("mobile_money_operator_ref_id", operatorRefId)
-                put("mobile", formattedMobile)
-                put("amount", amountMwk.toLong().toString())
+                put("type", "direct_charge")
+                put("purpose", purpose)
+                put("provider", provider.name)
+                put("mobile", PayChanguOperatorMatcher.formatMalawiPhone(mobile))
+                put("full_name", fullName)
                 put("charge_id", chargeId)
-                put("email", email.ifBlank { "listener@zestmedia.mw" })
-                put("first_name", firstName.ifBlank { "Zest" })
-                put("last_name", lastName.ifBlank { "User" })
             }
-
-            val request = Request.Builder()
-                .url("${PayChanguConfig.BASE_URL}/mobile-money/payments/initialize")
+            val req = Request.Builder()
+                .url(edgeUrl("paychangu-checkout"))
                 .addHeader("Accept", "application/json")
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $jwt")
                 .addHeader("Content-Type", "application/json")
-                .addHeader("Authorization", "Bearer $secretKey")
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
 
-            client.newCall(request).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(
-                        Exception(extractErrorMessage(body, "PayChangu charge failed (${resp.code})"))
+                        Exception(extractErrorMessage(body, "PayChangu charge failed (HTTP ${resp.code})"))
                     )
                 }
                 val root = JSONObject(body)
-                val data = root.optJSONObject("data") ?: JSONObject()
-                val refId = data.optString("charge_id").ifBlank {
-                    data.optString("ref_id").ifBlank { chargeId }
-                }
-                val rawStatus = data.optString("status", root.optString("status", "pending"))
-                val message = root.optString("message", "Mobile Money prompt sent to $formattedMobile")
-
+                val status = root.optString("status", "pending")
                 Result.success(
                     PayChanguTransactionResult(
-                        referenceId = refId,
-                        status = rawStatus,
-                        amountMwk = data.optDouble("amount", amountMwk),
-                        message = message,
-                        rawStatus = rawStatus
+                        referenceId = root.optString("reference_id", root.optString("charge_id", chargeId)),
+                        status = status,
+                        amountMwk = root.optDouble("amount_mwk", 0.0),
+                        message = root.optString("message", "Mobile Money prompt sent."),
+                        rawStatus = status,
+                        verified = false
                     )
                 )
             }
+        } catch (e: IOException) {
+            Result.failure(IOException("Network error sending mobile money prompt: ${e.message}", e))
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     /**
-     * Initiates a Mobile Money disbursement/payout to Airtel Money or TNM Mpamba via PayChangu.
+     * Re-queries PayChangu through Supabase Edge Function `paychangu-verify` and grants entitlement server-side.
      */
-    suspend fun initiateMobileMoneyPayout(
-        provider: PayoutDestination,
-        mobile: String,
-        amountMwk: Double,
-        chargeId: String,
-        email: String,
-        firstName: String,
-        lastName: String
+    suspend fun verifyPayment(
+        authToken: String?,
+        referenceId: String,
+        isDirectCharge: Boolean
     ): Result<PayChanguTransactionResult> = withContext(Dispatchers.IO) {
-        val operatorsRes = fetchMobileMoneyOperators()
-        if (operatorsRes.isFailure) {
-            return@withContext Result.failure(operatorsRes.exceptionOrNull()!!)
-        }
-        val operatorRefId = PayChanguOperatorMatcher.matchOperatorRefId(operatorsRes.getOrThrow(), provider)
-            ?: return@withContext Result.failure(
-                Exception("Could not find ${provider.displayName} payout operator in PayChangu.")
-            )
-
-        val secretKey = requireSecretKey() ?: return@withContext Result.failure(missingKeysFailure())
-        val formattedMobile = PayChanguOperatorMatcher.formatMalawiPhone(mobile)
+        val authRes = requireAuthContext(authToken)
+        if (authRes.isFailure) return@withContext Result.failure(authRes.exceptionOrNull()!!)
+        val (anonKey, jwt) = authRes.getOrThrow()
 
         try {
             val payload = JSONObject().apply {
-                put("mobile_money_operator_ref_id", operatorRefId)
-                put("mobile", formattedMobile)
-                put("amount", amountMwk.toLong().toString())
-                put("charge_id", chargeId)
-                if (email.isNotBlank()) put("email", email)
-                if (firstName.isNotBlank()) put("first_name", firstName)
-                if (lastName.isNotBlank()) put("last_name", lastName)
-                if (PayChanguConfig.isTestMode) {
-                    put("transaction_status", "successful")
-                }
+                put("reference_id", referenceId)
+                put("is_direct_charge", isDirectCharge)
             }
-
-            val request = Request.Builder()
-                .url("${PayChanguConfig.BASE_URL}/mobile-money/payouts/initialize")
+            val req = Request.Builder()
+                .url(edgeUrl("paychangu-verify"))
                 .addHeader("Accept", "application/json")
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $jwt")
                 .addHeader("Content-Type", "application/json")
-                .addHeader("Authorization", "Bearer $secretKey")
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
 
-            client.newCall(request).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(
-                        Exception(extractErrorMessage(body, "PayChangu payout failed (${resp.code})"))
+                        Exception(extractErrorMessage(body, "PayChangu verification failed (HTTP ${resp.code})"))
                     )
                 }
                 val root = JSONObject(body)
-                val data = root.optJSONObject("data") ?: JSONObject()
-                val transactionObj = data.optJSONObject("transaction") ?: data
-                val refId = transactionObj.optString("charge_id").ifBlank {
-                    transactionObj.optString("ref_id").ifBlank { chargeId }
-                }
-                val rawStatus = transactionObj.optString("status", root.optString("status", "pending"))
-                val message = root.optString("message", "PayChangu disbursement initialized")
-
+                val status = root.optString("status", "pending")
+                val verified = root.optBoolean("verified", false)
                 Result.success(
                     PayChanguTransactionResult(
-                        referenceId = refId,
-                        status = rawStatus,
-                        amountMwk = transactionObj.optDouble("amount", amountMwk),
-                        message = message,
-                        rawStatus = rawStatus
+                        referenceId = root.optString("reference_id", referenceId),
+                        status = status,
+                        amountMwk = root.optDouble("amount_mwk", 0.0),
+                        message = root.optString("message", "Status: $status"),
+                        rawStatus = status,
+                        verified = verified
                     )
                 )
             }
+        } catch (e: IOException) {
+            Result.failure(IOException("Network error verifying payment: ${e.message}", e))
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     /**
-     * Verifies a Standard Checkout transaction status by tx_ref (GET /verify-payment/{tx_ref}).
+     * Dispatches or rejects an artist withdrawal via Supabase Edge Function `payout-processor`.
      */
-    suspend fun verifyPayment(txRef: String): Result<PayChanguTransactionResult> = withContext(Dispatchers.IO) {
-        val secretKey = requireSecretKey() ?: return@withContext Result.failure(missingKeysFailure())
+    suspend fun processArtistPayout(
+        authToken: String?,
+        withdrawalId: String,
+        adminAction: String,
+        rejectionReason: String? = null
+    ): Result<PayChanguTransactionResult> = withContext(Dispatchers.IO) {
+        val authRes = requireAuthContext(authToken)
+        if (authRes.isFailure) return@withContext Result.failure(authRes.exceptionOrNull()!!)
+        val (anonKey, jwt) = authRes.getOrThrow()
+
         try {
-            val request = Request.Builder()
-                .url("${PayChanguConfig.BASE_URL}/verify-payment/$txRef")
+            val payload = JSONObject().apply {
+                put("withdrawal_id", withdrawalId)
+                put("admin_action", adminAction)
+                if (!rejectionReason.isNullOrBlank()) put("rejection_reason", rejectionReason)
+            }
+            val req = Request.Builder()
+                .url(edgeUrl("payout-processor"))
                 .addHeader("Accept", "application/json")
-                .addHeader("Authorization", "Bearer $secretKey")
-                .get()
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $jwt")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
 
-            client.newCall(request).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(
-                        Exception(extractErrorMessage(body, "PayChangu verify HTTP ${resp.code}"))
+                        Exception(extractErrorMessage(body, "Payout processor failed (HTTP ${resp.code})"))
                     )
                 }
                 val root = JSONObject(body)
-                val data = root.optJSONObject("data") ?: JSONObject()
-                val status = data.optString("status", root.optString("status", "pending"))
-                val amount = data.optDouble("amount", 0.0)
-                val ref = data.optString("tx_ref", txRef)
-                val msg = root.optString("message", "Verification status: $status")
+                val status = root.optString("status", "PROCESSING")
                 Result.success(
                     PayChanguTransactionResult(
-                        referenceId = ref,
+                        referenceId = root.optString("external_reference")
+                            .ifBlank { root.optString("reference_id", withdrawalId) },
                         status = status,
-                        amountMwk = amount,
-                        message = msg,
-                        rawStatus = status
+                        amountMwk = 0.0,
+                        message = root.optString("message", "Payout status: $status"),
+                        rawStatus = status,
+                        verified = root.optBoolean("success", false)
                     )
                 )
             }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * Verifies a Direct Mobile Money charge status by charge_id (GET /mobile-money/payments/{chargeId}/verify).
-     */
-    suspend fun verifyDirectMobileMoneyCharge(chargeId: String): Result<PayChanguTransactionResult> = withContext(Dispatchers.IO) {
-        val secretKey = requireSecretKey() ?: return@withContext Result.failure(missingKeysFailure())
-        try {
-            val request = Request.Builder()
-                .url("${PayChanguConfig.BASE_URL}/mobile-money/payments/$chargeId/verify")
-                .addHeader("Accept", "application/json")
-                .addHeader("Authorization", "Bearer $secretKey")
-                .get()
-                .build()
-
-            client.newCall(request).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(
-                        Exception(extractErrorMessage(body, "PayChangu charge verify HTTP ${resp.code}"))
-                    )
-                }
-                val root = JSONObject(body)
-                val data = root.optJSONObject("data") ?: JSONObject()
-                val status = data.optString("status", root.optString("status", "pending"))
-                val amount = data.optDouble("amount", 0.0)
-                val msg = root.optString("message", "Charge status: $status")
-                Result.success(
-                    PayChanguTransactionResult(
-                        referenceId = chargeId,
-                        status = status,
-                        amountMwk = amount,
-                        message = msg,
-                        rawStatus = status
-                    )
-                )
-            }
+        } catch (e: IOException) {
+            Result.failure(IOException("Network error contacting payout processor: ${e.message}", e))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -422,8 +395,10 @@ class PayChanguClient {
         if (body.isBlank()) return fallback
         return try {
             val obj = JSONObject(body)
-            obj.optString("message").ifBlank {
-                obj.optJSONObject("errors")?.toString() ?: fallback
+            obj.optString("error").ifBlank {
+                obj.optString("message").ifBlank {
+                    obj.optString("msg").ifBlank { fallback }
+                }
             }
         } catch (_: Exception) {
             fallback

@@ -99,3 +99,67 @@
 - [x] Mobile Money validation (`099/098` Airtel, `088/031` Mpamba).
 - [x] Master admin platform revenue dashboard and withdrawal modal.
 - [x] Audiomack-inspired dark UI overhaul across Home, Player, and Artist Profile.
+
+---
+
+## 5. Authentication Repair, Official OTP Email Templates & Google Sign-In
+
+### Repaired Architecture (`SupabaseConfig`, `SupabaseClient`, `SessionManager`, `ZestMediaRepository`, `ZestViewModel`, `AuthScreens`)
+- **Genuine Supabase Email OTP Registration:**
+  - `initiateEmailSignUpWithOtp` posts directly to Supabase Auth (`POST /auth/v1/signup`) with user metadata (`full_name`, `username`, `role`). Never fabricates or displays local OTP codes and never reports confirmation dispatched unless Supabase confirms `confirmation_sent_at` and non-empty `identities`.
+  - `verifyEmailSignUpOtp` validates the user's code directly against `POST /auth/v1/verify` (`type = "signup"` or `"recovery"`), establishes a real authenticated Supabase session (`access_token`, `refresh_token`, `expires_at`), and syncs `public.profiles` + `public.account_settings`.
+  - `resendEmailSignupOtp` calls `POST /auth/v1/resend` with a 60-second cooldown and a live 10-minute expiration countdown (`MM:SS`).
+  - Unconfirmed password logins detect `email_not_confirmed` (`SupabaseEmailNotConfirmedException`) and route directly to `VerifyOtpScreen` instead of bypassing verification.
+- **Official Branded OTP HTML Email Templates (`supabase/templates/`):**
+  - `supabase/templates/confirm_signup_otp.html` and `supabase/templates/magic_link_otp.html`.
+  - Mobile-responsive dark navy/black layout (`#000000` / `#081022`) with Zest Media's original blue (`#1E78FF` / `#38BDF8`) accent, the untouched official Zest Media Malawi logo (`public/assets/zest-media-logo.png`), dynamic Supabase Go template variables (`{{ .Token }}`, `{{ .Email }}`), and zero emojis.
+- **Genuine Google Sign-In (`CredentialManager` + OAuth 2.0 PKCE Redirect Fallback):**
+  - Primary native Android path uses Jetpack `CredentialManager` (`GetGoogleIdOption`) with cryptographic nonce (`OAuthPkceHelper.generateNoncePair()`) and exchanges the Google `id_token` via Supabase `POST /auth/v1/token?grant_type=id_token`.
+  - Automatic Android browser/Custom Tab OAuth 2.0 PKCE fallback (`${SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=zestmedia://auth/callback&code_challenge=...&code_challenge_method=s256`) handled via `MainActivity` intent-filter (`zestmedia://auth/callback`) and `POST /auth/v1/token?grant_type=pkce`.
+- **Shared User System, Session Persistence & Private Route Protection:**
+  - `supabase/schema/auth_and_profiles_sync.sql` links both Email OTP and Google OAuth sign-ups to `public.profiles` (`auth.users(id)` FK) and `public.account_settings`, preserving existing user records and administrator permissions.
+  - `SessionManager` & `ZestMediaRepository.restoreAndValidateSession()` persist and refresh `refresh_token` / `expires_at`, validate `/auth/v1/user`, sign out cleanly via `POST /auth/v1/logout`, and redirect expired/unauthenticated sessions away from private screens (`Profile`, `Settings`, `UploadMusic`, `AdminDashboard`, `CreatorEarnings`, `Insights`, `PlatformRevenue`, `Wallet`, `Downloads`).
+
+### Required External Configuration (AI Studio Secrets & Supabase Dashboard)
+1. **AI Studio Secrets (`.env.example` keys):**
+   - `SUPABASE_URL`: `https://wzqunphckmivzqucgbvh.supabase.co`
+   - `SUPABASE_ANON_KEY`: Your Supabase Project `anon` public key (never `service_role`).
+   - `GOOGLE_WEB_CLIENT_ID`: Google Cloud OAuth 2.0 **Web** Client ID (never embed the Google Client Secret in the APK).
+2. **Supabase Dashboard -> Authentication:**
+   - Enable **Confirm email** under **Email** provider settings and configure a live SMTP provider (e.g. Resend / SendGrid / Brevo / Postmark) with sender domain verified.
+   - Paste `supabase/templates/confirm_signup_otp.html` into **Email Templates -> Confirm signup** (and `magic_link_otp.html` into **Magic Link**) with Subject `Your Zest Media Malawi Verification Code` so `{{ .Token }}` delivers the numeric OTP.
+   - Upload `public/assets/zest-media-logo.png` to your `artwork` Supabase Storage bucket at `brand/zest-media-logo.png`.
+   - Under **Providers -> Google**, enable Google, enter your **Google Web Client ID** and **Google Client Secret** (server-side only in Supabase), and add authorized redirect URI `zestmedia://auth/callback` under **URL Configuration -> Redirect URLs**.
+   - Run `supabase/schema/auth_and_profiles_sync.sql` in the Supabase SQL Editor.
+
+---
+
+## 6. Complete Backend & Zero-Secret PayChangu Repair (`v2.3` / `versionCode 5`)
+
+### Zero-Secret PayChangu Architecture
+- **No Client Secrets:** `PAYCHANGU_SECRET_KEY`, `sec-test-`, and `sec-live-` are never stored in `BuildConfig`, `.env.example`, or Kotlin client code. Only the public `PAYCHANGU_PUBLIC_KEY` (`pub-test-...` / `pub-live-...`) may optionally be placed in AI Studio Secrets for client reference.
+- **Supabase Edge Functions (`supabase/functions/`):**
+  - `_shared/paychangu.ts`: Shared PayChangu REST & HMAC-SHA256 verification helpers using `Deno.env.get("PAYCHANGU_SECRET_KEY")` and `Deno.env.get("PAYCHANGU_WEBHOOK_SECRET")`.
+  - `paychangu-status`: Public configuration readiness check (`{ configured: boolean, mode: "sandbox" | "live", provider: "paychangu" }`) without exposing secrets.
+  - `paychangu-checkout`: Authenticated endpoint creating server-side `payment_transactions` records and returning PayChangu checkout URLs / direct Airtel Money & TNM Mpamba charge responses for `VERIFICATION_BADGE` (MK 3,000) and `VIP_PASS` (MK 2,500).
+  - `paychangu-verify`: Server-side verification against `api.paychangu.com/verify-payment/:txRef`; idempotently credits `artist_profiles.is_verified` or `profiles.is_vip` + `payment_transactions` + `platform_wallet`.
+  - `payment-webhook`: Verifies PayChangu HMAC-SHA256 `Signature` / `x-paychangu-signature` header using `PAYCHANGU_WEBHOOK_SECRET` and idempotently reconciles payments and payouts.
+  - `payout-processor`: Master-admin / creator withdrawal processor validating Mobile Money numbers, deducting `platform_wallet` / artist balances atomically on the server, and dispatching B2C payouts via PayChangu.
+  - `account-delete`: Authenticated user self-deletion using `SUPABASE_SERVICE_ROLE_KEY`.
+
+### Permanent Database & Per-User Isolation
+- **SQL Migration:** `supabase/schema/complete_backend_repair.sql` defines/hardens `payment_transactions`, `artist_privacy_settings`, `verification_requests`, `user_reports`, `news_articles`, `notifications`, `user_accounts`, and strict RLS + RPC helpers.
+- **Client Persistence (`ZestMediaRepository` + `ZestViewModel`):**
+  - `syncAllDataFromSupabase()` refreshes catalog, playlists, settings, privacy/notification toggles, artist wallets, verification requests, reports, news, and admin metrics from Supabase on session restore/login.
+  - Zero fake fallback wallet balances or cross-artist fallback leaks (`UserProfileScreen`, `CreatorEarningsScreen`, `InsightsScreen`, `SettingsScreen`).
+  - Listener VIP Pass upgrades (`SettingsScreen`, `UserProfileScreen`) are gated behind verified PayChangu `VIP_PASS` transactions.
+
+### Deployment & Secret Hygiene Steps
+1. Run `supabase/schema/complete_backend_repair.sql` in the Supabase SQL Editor.
+2. **Rotate any previously pasted PayChangu secret key** in the PayChangu Dashboard immediately, then set server-side secrets in Supabase:
+   - `supabase secrets set PAYCHANGU_SECRET_KEY=<rotated_secret_key> PAYCHANGU_WEBHOOK_SECRET=<webhook_secret> PAYCHANGU_PUBLIC_KEY=<public_key>`
+3. Deploy the Edge Functions:
+   - `supabase functions deploy paychangu-status paychangu-checkout paychangu-verify payment-webhook payout-processor account-delete`
+4. In AI Studio Secrets, configure `SUPABASE_ANON_KEY`, `GOOGLE_WEB_CLIENT_ID`, and optionally `PAYCHANGU_PUBLIC_KEY`.
+
+

@@ -28,12 +28,12 @@ CREATE POLICY "Admin has full access to all artist messages"
 ON public.artist_messages
 FOR ALL
 USING (
-    auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com'
-    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'ADMIN'
+    LOWER(auth.jwt() ->> 'email') = 'chigayochisomo29@gmail.com'
+    OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role = 'admin'::public.app_role)
 )
 WITH CHECK (
-    auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com'
-    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'ADMIN'
+    LOWER(auth.jwt() ->> 'email') = 'chigayochisomo29@gmail.com'
+    OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role = 'admin'::public.app_role)
 );
 
 -- 4. Policy: Individual Artist can ONLY SELECT their own messages
@@ -47,7 +47,7 @@ USING (
         EXISTS (
             SELECT 1 FROM public.artists a
             WHERE a.id = artist_messages.artist_id
-            AND a.profile_id = auth.uid()::text
+            AND a.profile_id = auth.uid()
         )
     )
 );
@@ -62,7 +62,7 @@ USING (
         EXISTS (
             SELECT 1 FROM public.artists a
             WHERE a.id = artist_messages.artist_id
-            AND a.profile_id = auth.uid()::text
+            AND a.profile_id = auth.uid()
         )
     )
 )
@@ -72,7 +72,7 @@ WITH CHECK (
         EXISTS (
             SELECT 1 FROM public.artists a
             WHERE a.id = artist_messages.artist_id
-            AND a.profile_id = auth.uid()::text
+            AND a.profile_id = auth.uid()
         )
     )
 );

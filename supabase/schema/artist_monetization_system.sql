@@ -119,31 +119,31 @@ CREATE POLICY artist_view_own_transactions ON public.monetization_transactions
 CREATE POLICY admin_manage_all_monetization ON public.artist_monetization
     FOR ALL USING (
         auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com' OR
-        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid()::text AND role = 'ADMIN')
+        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'::public.app_role)
     );
 
 CREATE POLICY admin_manage_all_applications ON public.monetization_applications
     FOR ALL USING (
         auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com' OR
-        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid()::text AND role = 'ADMIN')
+        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'::public.app_role)
     );
 
 CREATE POLICY admin_manage_all_earnings ON public.monetization_earnings
     FOR ALL USING (
         auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com' OR
-        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid()::text AND role = 'ADMIN')
+        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'::public.app_role)
     );
 
 CREATE POLICY admin_manage_all_transactions ON public.monetization_transactions
     FOR ALL USING (
         auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com' OR
-        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid()::text AND role = 'ADMIN')
+        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'::public.app_role)
     );
 
 CREATE POLICY admin_manage_all_audit_logs ON public.monetization_audit_log
     FOR ALL USING (
         auth.jwt() ->> 'email' = 'chigayochisomo29@gmail.com' OR
-        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid()::text AND role = 'ADMIN')
+        EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'::public.app_role)
     );
 
 -- STORED PROCEDURE: Submit Application with Strict Verification

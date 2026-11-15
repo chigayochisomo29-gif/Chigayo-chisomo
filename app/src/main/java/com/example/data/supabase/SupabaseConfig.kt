@@ -1,7 +1,7 @@
 package com.example.data.supabase
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.example.BuildConfig
 
 object SupabaseConfig {
     const val PLATFORM_OWNER_EMAIL = "chigayochisomo29@gmail.com"
@@ -9,12 +9,18 @@ object SupabaseConfig {
     const val MASTER_ADMIN_EMAIL = PLATFORM_OWNER_EMAIL
     const val MASTER_ADMIN_DEFAULT_PASSWORD = MASTER_ADMIN_PASS
 
-    const val SUPABASE_URL = "https://wzqunphckmivzqucgbvh.supabase.co"
-    const val SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind6cXVucGhja21pdnpxdWNsYnZoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MDk4Mzg4OTUsImV4cCI6MjAyNTQxNDg5NX0.dummy_token_placeholder"
+    const val DEFAULT_SUPABASE_URL = "https://wzqunphckmivzqucgbvh.supabase.co"
+    const val SUPABASE_URL = DEFAULT_SUPABASE_URL
+    const val SUPABASE_ANON_KEY = ""
+    const val OAUTH_REDIRECT_URI = "zestmedia://auth/callback"
+
+    private const val PLACEHOLDER_ANON_KEY = "SUPABASE_ANON_KEY_DEFAULT_VALUE"
+    private const val PLACEHOLDER_GOOGLE_CLIENT_ID = "GOOGLE_WEB_CLIENT_ID_DEFAULT_VALUE"
 
     private const val PREF_NAME = "zest_supabase_config"
     private const val KEY_URL = "supabase_url"
     private const val KEY_ANON_KEY = "supabase_anon_key"
+    private const val KEY_GOOGLE_WEB_CLIENT_ID = "google_web_client_id"
 
     @Volatile
     private var overrideUrl: String? = null
@@ -22,31 +28,54 @@ object SupabaseConfig {
     @Volatile
     private var overrideKey: String? = null
 
+    @Volatile
+    private var overrideGoogleClientId: String? = null
+
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         overrideUrl = prefs.getString(KEY_URL, null)
         overrideKey = prefs.getString(KEY_ANON_KEY, null)
+        overrideGoogleClientId = prefs.getString(KEY_GOOGLE_WEB_CLIENT_ID, null)
     }
 
     val supabaseUrl: String
         get() {
-            overrideUrl?.let { if (it.isNotBlank()) return sanitizeUrl(it) }
-            return sanitizeUrl(SUPABASE_URL)
+            overrideUrl?.let {
+                val clean = sanitizeUrl(it)
+                if (clean.isNotBlank()) return clean
+            }
+            val envUrl = sanitizeUrl(BuildConfig.SUPABASE_URL)
+            if (envUrl.isNotBlank()) return envUrl
+            return sanitizeUrl(DEFAULT_SUPABASE_URL)
         }
 
     val supabaseAnonKey: String
         get() {
-            overrideKey?.let { if (it.isNotBlank()) return sanitizeKey(it) }
-            return sanitizeKey(SUPABASE_ANON_KEY)
+            overrideKey?.let {
+                val clean = sanitizeKey(it)
+                if (clean.isNotBlank()) return clean
+            }
+            return sanitizeKey(BuildConfig.SUPABASE_ANON_KEY)
+        }
+
+    val googleWebClientId: String
+        get() {
+            overrideGoogleClientId?.let {
+                val clean = sanitizeGoogleClientId(it)
+                if (clean.isNotBlank()) return clean
+            }
+            return sanitizeGoogleClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
         }
 
     val isConfigured: Boolean
-        get() = supabaseUrl.isNotBlank() && supabaseAnonKey.isNotBlank()
+        get() = supabaseUrl.isNotBlank() && isValidSupabaseJwt(supabaseAnonKey)
+
+    val isGoogleSignInConfigured: Boolean
+        get() = isConfigured && googleWebClientId.isNotBlank()
 
     fun isOwnerEmail(email: String?): Boolean {
         if (email.isNullOrBlank()) return false
-        val clean = email.trim()
-        return clean.equals(PLATFORM_OWNER_EMAIL, ignoreCase = true)
+        return email.trim().equals(PLATFORM_OWNER_EMAIL, ignoreCase = true)
     }
 
     fun isOwnerPassword(pass: String?): Boolean {
@@ -54,16 +83,39 @@ object SupabaseConfig {
         return pass == MASTER_ADMIN_PASS
     }
 
-    fun saveConfig(context: Context, url: String, anonKey: String) {
+    fun saveConfig(
+        context: Context,
+        url: String,
+        anonKey: String,
+        googleClientId: String? = null
+    ) {
         val cleanUrl = sanitizeUrl(url)
         val cleanKey = sanitizeKey(anonKey)
         overrideUrl = cleanUrl
         overrideKey = cleanKey
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(KEY_URL, cleanUrl)
             .putString(KEY_ANON_KEY, cleanKey)
-            .apply()
+        if (googleClientId != null) {
+            val cleanClient = sanitizeGoogleClientId(googleClientId)
+            overrideGoogleClientId = cleanClient
+            editor.putString(KEY_GOOGLE_WEB_CLIENT_ID, cleanClient)
+        }
+        editor.apply()
+    }
+
+    fun isValidSupabaseJwt(token: String?): Boolean {
+        if (token.isNullOrBlank()) return false
+        val clean = token.trim()
+        if (clean == PLACEHOLDER_ANON_KEY ||
+            clean.contains("placeholder", ignoreCase = true) ||
+            clean.contains("dummy", ignoreCase = true)
+        ) {
+            return false
+        }
+        val segments = clean.split(".")
+        return clean.startsWith("eyJ") && segments.size == 3 && segments.all { it.length >= 6 } && clean.length >= 40
     }
 
     fun sanitizeUrl(rawUrl: String?): String {
@@ -75,6 +127,7 @@ object SupabaseConfig {
             .removePrefix("URL=")
             .removePrefix("url=")
             .trim()
+            .trimEnd('/')
         if (trimmed.equals("placeholder_url", ignoreCase = true) ||
             trimmed.contains("placeholder", ignoreCase = true) ||
             trimmed == "212008" ||
@@ -98,10 +151,29 @@ object SupabaseConfig {
             .removePrefix("ANON_KEY=")
             .removePrefix("KEY=")
             .trim()
-        if (trimmed.equals("placeholder_key", ignoreCase = true) ||
+        if (trimmed == PLACEHOLDER_ANON_KEY ||
+            trimmed.equals("placeholder_key", ignoreCase = true) ||
             trimmed.contains("placeholder", ignoreCase = true) ||
+            trimmed.contains("dummy", ignoreCase = true) ||
             trimmed == "212008" ||
-            trimmed.length < 15
+            trimmed.length < 20
+        ) {
+            return ""
+        }
+        return trimmed
+    }
+
+    fun sanitizeGoogleClientId(rawClientId: String?): String {
+        if (rawClientId.isNullOrBlank()) return ""
+        val trimmed = rawClientId.trim()
+            .removeSurrounding("\"")
+            .removeSurrounding("'")
+            .removePrefix("GOOGLE_WEB_CLIENT_ID=")
+            .trim()
+        if (trimmed == PLACEHOLDER_GOOGLE_CLIENT_ID ||
+            trimmed.contains("placeholder", ignoreCase = true) ||
+            trimmed.contains("aistudio.apps.googleusercontent.com", ignoreCase = true) ||
+            !trimmed.endsWith(".apps.googleusercontent.com", ignoreCase = true)
         ) {
             return ""
         }

@@ -172,10 +172,14 @@ fun SearchScreen(
     )
     val quickSuggestions = listOf("Driemo", "Gwamba", "Namadingo", "Zeze Kingston")
 
+    val bgColor = MaterialTheme.colorScheme.background
+    val primaryTextColor = MaterialTheme.colorScheme.onBackground
+    val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(ZestBlack)
+            .background(bgColor)
             .statusBarsPadding()
             .testTag("search_screen"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 148.dp),
@@ -186,13 +190,13 @@ fun SearchScreen(
             Column {
                 Text(
                     text = "Search",
-                    color = ZestWhite,
+                    color = primaryTextColor,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
                 Text(
                     text = "Songs, Malawian artists & genres",
-                    color = ZestTextSecondary,
+                    color = secondaryTextColor,
                     fontSize = 12.sp
                 )
             }

@@ -65,6 +65,8 @@ fun PersistentBottomSheetPlayer(
     val followedArtistIds by viewModel.followedArtistIds.collectAsState()
     val userPlaylists by viewModel.userPlaylists.collectAsState()
     val activeAds by viewModel.activeAds.collectAsState()
+    val adConfig by viewModel.adConfig.collectAsState()
+    val listenerSettings by viewModel.listenerSettings.collectAsState()
     val audioModEffect by viewModel.audioModEffect.collectAsState()
     val playerVolume by viewModel.playerVolume.collectAsState()
 
@@ -82,8 +84,9 @@ fun PersistentBottomSheetPlayer(
     val isArtistFollowed = song.artistId.isNotBlank() && followedArtistIds.contains(song.artistId)
     val downloadProgress = downloadProgressMap[song.id]
 
-    val playerAdCampaign = remember(activeAds) {
-        activeAds.firstOrNull { it.placement == AdPlacement.PLAYER_BANNER && it.isActive }
+    val playerAdCampaign = remember(activeAds, adConfig, listenerSettings) {
+        if (!adConfig.isAdsEnabled || listenerSettings.isVipSubscriptionActive) null
+        else activeAds.firstOrNull { it.placement == AdPlacement.PLAYER_BANNER && it.isActive }
             ?: activeAds.firstOrNull { it.isActive }
     }
 

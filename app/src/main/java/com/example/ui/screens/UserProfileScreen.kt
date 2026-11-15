@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.*
@@ -79,6 +80,19 @@ private fun ListenerAccountPanel(
 
     var showEditDialog by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showVipPaymentDialog by remember { mutableStateOf(false) }
+
+    if (showVipPaymentDialog) {
+        VerificationSubscriptionDialog(
+            viewModel = viewModel,
+            onDismiss = { showVipPaymentDialog = false },
+            purpose = "VIP_PASS",
+            amountMwk = 2500,
+            dialogTitle = "Zest VIP Ad-Free Pass",
+            subtitleText = "Pay MK 2,500 via PayChangu (Airtel Money, TNM Mpamba, or Card) to unlock ad-free streaming.",
+            verifyButtonLabel = "Verify Payment & Activate VIP"
+        )
+    }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -111,30 +125,67 @@ private fun ListenerAccountPanel(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 120.dp),
+            .padding(bottom = 120.dp)
+            .testTag("user_profile_screen"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Top Header with Listener Avatar & Identity
         Card(
             shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(ZestBlueDeep.copy(alpha = 0.55f), Color.Transparent)
+                        )
+                    )
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { viewModel.navigateBack() },
+                        modifier = Modifier.testTag("profile_back_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = "Account",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(onClick = { viewModel.navigateTo(Screen.Settings) }) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = ZestCyan
+                        )
+                    }
+                }
+
                 Box(contentAlignment = Alignment.BottomEnd) {
                     Box(
                         modifier = Modifier
                             .size(92.dp)
                             .clip(CircleShape)
-                            .border(3.dp, ZestOrange, CircleShape)
-                            .background(Brush.linearGradient(listOf(ZestOrange, ElectricCyan)))
+                            .border(3.dp, ZestBluePrimary, CircleShape)
+                            .background(Brush.linearGradient(listOf(ZestBluePrimary, ZestCyan)))
                             .clickable {
                                 avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
@@ -158,7 +209,7 @@ private fun ListenerAccountPanel(
                     }
                     Surface(
                         shape = CircleShape,
-                        color = ZestOrange,
+                        color = ZestBluePrimary,
                         modifier = Modifier
                             .size(28.dp)
                             .clickable {
@@ -182,14 +233,15 @@ private fun ListenerAccountPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                // Subscription Badge
+                // Subscription Badge & PayChangu Upgrade CTA
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (listenerSettings.isVipSubscriptionActive) NeonEmerald.copy(alpha = 0.2f) else ZestGold.copy(alpha = 0.2f)
+                    color = if (listenerSettings.isVipSubscriptionActive) NeonEmerald.copy(alpha = 0.2f) else ZestBluePrimary.copy(alpha = 0.2f),
+                    modifier = if (!listenerSettings.isVipSubscriptionActive) Modifier.clickable { showVipPaymentDialog = true } else Modifier
                 ) {
                     Text(
-                        text = if (listenerSettings.isVipSubscriptionActive) "Zest VIP Ad-Free Pass Active" else "Standard Free Tier Listener",
-                        color = if (listenerSettings.isVipSubscriptionActive) NeonEmerald else ZestGold,
+                        text = if (listenerSettings.isVipSubscriptionActive) "Zest VIP Ad-Free Pass Active" else "Standard Free Tier • Tap to Upgrade VIP (MK 2,500)",
+                        color = if (listenerSettings.isVipSubscriptionActive) NeonEmerald else ZestCyan,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
@@ -389,9 +441,10 @@ private fun ArtistAccountPanel(
         if (uri != null) viewModel.updateUserAvatar(uri.toString())
     }
 
+    val followedIds by viewModel.followedArtistIds.collectAsState()
+
     val myArtist = remember(user, artists) {
-        artists.firstOrNull { it.artistName.equals(user?.fullName, ignoreCase = true) || it.id == user?.id }
-            ?: artists.firstOrNull()
+        artists.firstOrNull { it.id == user?.id || it.artistName.equals(user?.fullName, ignoreCase = true) }
     }
 
     val mySongs = remember(myArtist, approvedSongs, user) {
@@ -465,8 +518,10 @@ private fun ArtistAccountPanel(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 120.dp),
+            .padding(bottom = 120.dp)
+            .testTag("artist_account_panel"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Cover Photo Banner & Avatar
@@ -475,7 +530,7 @@ private fun ArtistAccountPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(160.dp)
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF0F172A), Color(0xFF1E3A8A), Color(0xFF0284C7))))
+                    .background(Brush.verticalGradient(listOf(ZestBlueDeep, ZestBluePrimary.copy(alpha = 0.45f), MaterialTheme.colorScheme.background)))
             ) {
                 if (user?.coverUrl != null) {
                     AsyncImage(
@@ -484,6 +539,25 @@ private fun ArtistAccountPanel(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.85f))))
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(14.dp)
+                        .size(36.dp)
+                        .clickable { viewModel.navigateBack() }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
                 }
 
                 Surface(
@@ -581,8 +655,8 @@ private fun ArtistAccountPanel(
 
             // Public followers & Following
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("%,d Followers".format(myArtist?.followersCount ?: 18400), fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ElectricCyan)
-                Text("24 Following", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("%,d Followers".format(myArtist?.followersCount ?: 0), fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ElectricCyan)
+                Text("%,d Following".format(followedIds.size), fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             // Verification CTA if not verified
@@ -1003,50 +1077,73 @@ private fun MasterAdminAccountPanel(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
-            .padding(bottom = 100.dp),
+            .padding(bottom = 100.dp)
+            .testTag("admin_account_panel"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Admin Profile Hero Card
         Card(
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-            border = BorderStroke(1.dp, ZestOrange.copy(alpha = 0.5f)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, ZestBluePrimary.copy(alpha = 0.55f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(ZestBlueDeep.copy(alpha = 0.7f), Color.Transparent)
+                        )
+                    )
+                    .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { viewModel.navigateBack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    Text("Platform Owner", fontSize = 12.sp, color = ZestCyan, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = { viewModel.navigateTo(Screen.Settings) }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = ZestCyan)
+                    }
+                }
+
                 Surface(
                     shape = CircleShape,
-                    color = ZestOrange.copy(alpha = 0.2f),
+                    color = ZestBluePrimary.copy(alpha = 0.2f),
                     modifier = Modifier.size(76.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = ZestOrange, modifier = Modifier.size(42.dp))
+                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = ZestCyan, modifier = Modifier.size(42.dp))
                     }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(user?.fullName ?: "Chisomo Chigayo", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                    Text(user?.fullName ?: "Chisomo Chigayo", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.width(6.dp))
                     VerifiedBadge(isVerified = true, size = 18.dp)
                 }
-                Text("Master Platform Administrator", fontSize = 12.sp, color = ZestOrange, fontWeight = FontWeight.Bold)
-                Text(user?.email ?: "chigayochisomo29@gmail.com", fontSize = 11.sp, color = Color.LightGray)
+                Text("Master Platform Administrator", fontSize = 12.sp, color = ZestCyan, fontWeight = FontWeight.Bold)
+                Text(user?.email ?: "chigayochisomo29@gmail.com", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                 Button(
                     onClick = { viewModel.navigateTo(Screen.AdminDashboard) },
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestBluePrimary),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Icon(Icons.Default.Dashboard, contentDescription = null, tint = Color.Black)
+                    Icon(Icons.Default.Dashboard, contentDescription = null, tint = Color.White)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Open Master Admin Console", color = Color.Black, fontWeight = FontWeight.Bold)
+                    Text("Open Master Admin Console", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1134,6 +1231,7 @@ private fun AccountStatBox(
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
         modifier = modifier.clickable(enabled = onClick != null) { onClick?.invoke() }
     ) {
         Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

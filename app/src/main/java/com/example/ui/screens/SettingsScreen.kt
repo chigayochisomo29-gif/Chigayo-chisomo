@@ -28,6 +28,7 @@ import com.example.data.model.UserRole
 import com.example.data.supabase.SupabaseConfig
 import com.example.ui.components.EditProfileDialog
 import com.example.ui.components.ReportToAdminDialog
+import com.example.ui.components.VerificationSubscriptionDialog
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.ZestGold
@@ -98,6 +99,19 @@ private fun ListenerSettingsPanel(
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showVipPaymentDialog by remember { mutableStateOf(false) }
+
+    if (showVipPaymentDialog) {
+        VerificationSubscriptionDialog(
+            viewModel = viewModel,
+            onDismiss = { showVipPaymentDialog = false },
+            purpose = "VIP_PASS",
+            amountMwk = 2500,
+            dialogTitle = "Zest VIP Ad-Free Pass",
+            subtitleText = "Pay MK 2,500 via PayChangu (Airtel Money, TNM Mpamba, or Card) to unlock ad-free streaming.",
+            verifyButtonLabel = "Verify Payment & Activate VIP"
+        )
+    }
 
     if (showPasswordDialog) {
         ChangePasswordDialog(
@@ -145,6 +159,46 @@ private fun ListenerSettingsPanel(
                 subtitle = "Update your Supabase authentication password",
                 onClick = { showPasswordDialog = true }
             )
+        }
+
+        // VIP Ad-Free Subscription Card
+        SettingsCard(title = "VIP Ad-Free Membership") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (listenerSettings.isVipSubscriptionActive) "Zest VIP Pass Active" else "Standard Free Tier",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = if (listenerSettings.isVipSubscriptionActive) NeonEmerald else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (listenerSettings.isVipSubscriptionActive) "Ad-free listening unlocked via PayChangu." else "Upgrade for MK 2,500 / month via PayChangu.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = {
+                        if (listenerSettings.isVipSubscriptionActive) viewModel.toggleVipSubscription()
+                        else showVipPaymentDialog = true
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (listenerSettings.isVipSubscriptionActive) MaterialTheme.colorScheme.error else ElectricCyan
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = if (listenerSettings.isVipSubscriptionActive) "Cancel VIP" else "Upgrade (MK 2,500)",
+                        color = if (listenerSettings.isVipSubscriptionActive) Color.White else Color.Black,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                }
+            }
         }
 
         // Playback & Audio Quality
@@ -295,6 +349,12 @@ private fun ListenerSettingsPanel(
                 }
             }
         }
+        Text(
+            text = "Zest Media Malawi • Version 2.3 (Build 5)",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
     }
 }
 
@@ -309,6 +369,7 @@ private fun ArtistSettingsPanel(
     modifier: Modifier = Modifier
 ) {
     val artistPaymentSettings by viewModel.artistPaymentSettings.collectAsState()
+    val artistPrivacy by viewModel.artistPrivacySettings.collectAsState()
     val isDarkTheme by viewModel.isDarkTheme.collectAsState()
 
     var showPasswordDialog by remember { mutableStateOf(false) }
@@ -455,22 +516,28 @@ private fun ArtistSettingsPanel(
             SettingsToggleRow(
                 title = "Public Artist Profile",
                 subtitle = "Display your catalog in search and Malawian trending charts",
-                checked = true,
-                onCheckedChange = {}
+                checked = artistPrivacy.isProfilePublic,
+                onCheckedChange = {
+                    viewModel.updateArtistPrivacySettings(isProfilePublic = it)
+                }
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
             SettingsToggleRow(
                 title = "Stream Milestone Alerts",
                 subtitle = "Notify when your songs cross 10K, 50K or 100K streams",
-                checked = true,
-                onCheckedChange = {}
+                checked = artistPrivacy.notifyStreamMilestones,
+                onCheckedChange = {
+                    viewModel.updateArtistPrivacySettings(notifyStreamMilestones = it)
+                }
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
             SettingsToggleRow(
                 title = "Royalty Payout Notifications",
                 subtitle = "Receive instant alert when Airtel/TNM payout dispatches",
-                checked = true,
-                onCheckedChange = {}
+                checked = artistPrivacy.notifyRoyaltyPayouts,
+                onCheckedChange = {
+                    viewModel.updateArtistPrivacySettings(notifyRoyaltyPayouts = it)
+                }
             )
         }
 
@@ -522,6 +589,12 @@ private fun ArtistSettingsPanel(
                 }
             }
         }
+        Text(
+            text = "Zest Media Malawi • Version 2.3 (Build 5)",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
     }
 }
 
@@ -537,6 +610,9 @@ private fun MasterAdminSettingsPanel(
 ) {
     val adConfig by viewModel.adConfig.collectAsState()
     val payoutConfig by viewModel.payoutConfig.collectAsState()
+    val adminUsers by viewModel.adminUsers.collectAsState()
+    val artists by viewModel.artists.collectAsState()
+    val approvedSongs by viewModel.approvedSongs.collectAsState()
     val isDarkTheme by viewModel.isDarkTheme.collectAsState()
 
     var showPasswordDialog by remember { mutableStateOf(false) }
@@ -595,7 +671,7 @@ private fun MasterAdminSettingsPanel(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
                     Text("Zest Media Malawi Engine", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("Version 2.8.0 • Cloud Run High Availability", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Version 2.3 (Build 5) • Supabase Cloud Backend", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Surface(shape = RoundedCornerShape(6.dp), color = NeonEmerald.copy(alpha = 0.2f)) {
                     Text("HEALTHY", color = NeonEmerald, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
@@ -607,7 +683,8 @@ private fun MasterAdminSettingsPanel(
         // 2. USER MANAGEMENT
         // ================================================================
         SettingsCard(title = "2. User Management") {
-            Text("14,890 Registered User Accounts", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            val totalAccounts = maxOf(adminUsers.size, artists.size)
+            Text("%,d Registered User Accounts".format(totalAccounts), fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Text("• All users validated via Supabase Auth\n• Zero unauthorized guest accounts policy enforced", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
@@ -640,16 +717,19 @@ private fun MasterAdminSettingsPanel(
         // 4. ARTIST MANAGEMENT
         // ================================================================
         SettingsCard(title = "4. Artist Management") {
-            Text("Verified Malawian Artists", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Text("• Driemo, Eli Njuchi, Tay Grin, Patience Namadingo\n• Artist Verification Fee: MK 3,000 via Airtel/Mpamba", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val verifiedArtistNames = artists.filter { it.verified }.joinToString(", ") { it.artistName }.ifBlank { "None verified yet" }
+            Text("Verified Malawian Artists (${artists.count { it.verified }})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("• $verifiedArtistNames\n• Artist Verification Fee: MK 3,000 via PayChangu / Mobile Money", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         // ================================================================
         // 5. LISTENER MANAGEMENT
         // ================================================================
         SettingsCard(title = "5. Listener Management") {
-            Text("9,420 Monthly Active Listeners", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Text("8,890 Free Tier Listeners • 530 VIP Subscribers", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val listenerCount = adminUsers.count { it.role != UserRole.ADMIN }
+            val totalStreams = approvedSongs.sumOf { it.playsCount }
+            Text("%,d Active Profiles • %,d Streams Logged".format(listenerCount, totalStreams), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Free Tier & PayChangu VIP Subscribers synced with Supabase", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         // ================================================================

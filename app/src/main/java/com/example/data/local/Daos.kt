@@ -98,6 +98,9 @@ interface LikedSongDao {
 
     @Query("SELECT songId FROM liked_songs WHERE userId = :userId")
     suspend fun getLikedSongIdsList(userId: String): List<String>
+
+    @Query("DELETE FROM liked_songs WHERE userId = :userId")
+    suspend fun clearUserLikes(userId: String)
 }
 
 @Dao
@@ -144,11 +147,26 @@ interface VerificationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRequest(request: VerificationRequestEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRequests(requests: List<VerificationRequestEntity>)
+
     @Query("UPDATE verification_requests SET status = :status WHERE id = :requestId")
     suspend fun updateRequestStatus(requestId: String, status: String)
 
+    @Query("UPDATE verification_requests SET status = :status, rejectionReason = :rejectionReason, reviewedByAdminId = :reviewedByAdminId, reviewedAt = :reviewedAt WHERE id = :requestId")
+    suspend fun updateRequestDecision(
+        requestId: String,
+        status: String,
+        rejectionReason: String?,
+        reviewedByAdminId: String?,
+        reviewedAt: String?
+    )
+
     @Query("SELECT * FROM verification_requests WHERE userId = :userId LIMIT 1")
     suspend fun getRequestByUserId(userId: String): VerificationRequestEntity?
+
+    @Query("SELECT * FROM verification_requests WHERE id = :requestId LIMIT 1")
+    suspend fun getRequestById(requestId: String): VerificationRequestEntity?
 }
 
 @Dao
@@ -260,6 +278,9 @@ interface ArtistFollowDao {
 
     @Query("DELETE FROM artist_follows WHERE artistId = :artistId AND userId = :userId")
     suspend fun deleteFollow(artistId: String, userId: String)
+
+    @Query("DELETE FROM artist_follows WHERE userId = :userId")
+    suspend fun clearUserFollows(userId: String)
 }
 
 @Dao
@@ -427,5 +448,23 @@ interface UploadJobDao {
 
     @Query("DELETE FROM upload_jobs WHERE id = :jobId")
     suspend fun deleteJob(jobId: String)
+}
+
+@Dao
+interface UserNotificationDao {
+    @Query("SELECT * FROM user_notifications WHERE userId = :userId ORDER BY createdAt DESC")
+    fun getNotificationsForUser(userId: String): Flow<List<UserNotificationEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNotification(notification: UserNotificationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNotifications(notifications: List<UserNotificationEntity>)
+
+    @Query("UPDATE user_notifications SET isRead = 1 WHERE id = :id")
+    suspend fun markRead(id: String)
+
+    @Query("DELETE FROM user_notifications WHERE userId = :userId")
+    suspend fun clearForUser(userId: String)
 }
 
