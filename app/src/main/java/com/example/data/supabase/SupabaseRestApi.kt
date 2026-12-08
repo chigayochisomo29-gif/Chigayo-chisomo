@@ -99,8 +99,7 @@ internal fun SupabaseClient.execGetArray(pathAndQuery: String, authToken: String
     return try {
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/$pathAndQuery")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -122,8 +121,7 @@ internal fun SupabaseClient.execRpc(rpcName: String, params: JSONObject, authTok
     return try {
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/rpc/$rpcName")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Content-Type", "application/json")
             .post(params.toString().toRequestBody(jsonMediaType))
             .build()
@@ -168,8 +166,7 @@ suspend fun SupabaseClient.updateUserProfile(
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/profiles?id=eq.$userId")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(accessToken)}")
+            .withSupabaseHeaders(accessToken)
             .addHeader("Content-Type", "application/json")
             .patch(json.toString().toRequestBody(jsonMediaType))
             .build()
@@ -210,8 +207,7 @@ suspend fun SupabaseClient.updateArtistProfile(
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/artists?or=(id.eq.$artistId,profile_id.eq.$artistId)")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(accessToken)}")
+            .withSupabaseHeaders(accessToken)
             .addHeader("Content-Type", "application/json")
             .patch(json.toString().toRequestBody(jsonMediaType))
             .build()
@@ -359,8 +355,7 @@ suspend fun SupabaseClient.deletePlaylistRemote(playlistId: String, authToken: S
     try {
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/user_playlists?id=eq.$playlistId")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .delete()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -383,8 +378,7 @@ suspend fun SupabaseClient.syncPlaylistSong(playlistId: String, songId: String, 
             }
             Request.Builder()
                 .url("${baseUrl()}/rest/v1/playlist_songs")
-                .addHeader("apikey", anonKey())
-                .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+                .withSupabaseHeaders(authToken)
                 .addHeader("Prefer", "resolution=ignore-duplicates")
                 .addHeader("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody(jsonMediaType))
@@ -392,8 +386,7 @@ suspend fun SupabaseClient.syncPlaylistSong(playlistId: String, songId: String, 
         } else {
             Request.Builder()
                 .url("${baseUrl()}/rest/v1/playlist_songs?playlist_id=eq.$playlistId&song_id=eq.$songId")
-                .addHeader("apikey", anonKey())
-                .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+                .withSupabaseHeaders(authToken)
                 .delete()
                 .build()
         }
@@ -506,12 +499,10 @@ suspend fun SupabaseClient.upsertAccountSettings(
             put("airtel_money_phone", paymentSettings.airtelMoneyPhone)
             put("tnm_mpamba_phone", paymentSettings.tnmMpambaPhone)
         }
-        val bearer = userBearer(authToken)
         // PATCH existing row first without overwriting server-controlled ad_free_subscription
         val patchReq = Request.Builder()
             .url("${baseUrl()}/rest/v1/account_settings?user_id=eq.$userId")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer $bearer")
+            .withSupabaseHeaders(authToken)
             .addHeader("Prefer", "return=representation")
             .addHeader("Content-Type", "application/json")
             .patch(bodyJson.toString().toRequestBody(jsonMediaType))
@@ -530,8 +521,7 @@ suspend fun SupabaseClient.upsertAccountSettings(
         bodyJson.put("user_id", userId)
         val insertReq = Request.Builder()
             .url("${baseUrl()}/rest/v1/account_settings")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer $bearer")
+            .withSupabaseHeaders(authToken)
             .addHeader("Prefer", "resolution=merge-duplicates")
             .addHeader("Content-Type", "application/json")
             .post(bodyJson.toString().toRequestBody(jsonMediaType))
@@ -589,8 +579,7 @@ suspend fun SupabaseClient.upsertPlatformSettings(
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/platform_settings")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Prefer", "resolution=merge-duplicates")
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
@@ -661,8 +650,7 @@ suspend fun SupabaseClient.submitVerificationRequestRemote(reqModel: Verificatio
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/verification_requests")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Prefer", "resolution=merge-duplicates")
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
@@ -734,8 +722,7 @@ suspend fun SupabaseClient.markNotificationReadRemote(notificationId: String, au
         val json = JSONObject().apply { put("is_read", true) }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/user_notifications?id=eq.$notificationId")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Content-Type", "application/json")
             .patch(json.toString().toRequestBody(jsonMediaType))
             .build()
@@ -796,8 +783,7 @@ suspend fun SupabaseClient.insertArtistMessageRemote(msg: ArtistMessage, authTok
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/artist_messages")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Prefer", "resolution=merge-duplicates")
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
@@ -819,8 +805,7 @@ suspend fun SupabaseClient.markArtistMessageReadRemote(messageId: String, authTo
         val json = JSONObject().apply { put("is_read", true) }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/artist_messages?id=eq.$messageId")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Content-Type", "application/json")
             .patch(json.toString().toRequestBody(jsonMediaType))
             .build()
@@ -1049,8 +1034,7 @@ suspend fun SupabaseClient.upsertPaymentMethod(item: PaymentMethodItem, authToke
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/payment_methods")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Prefer", "resolution=merge-duplicates")
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
@@ -1126,8 +1110,7 @@ suspend fun SupabaseClient.submitReportRemote(
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/user_reports")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
             .build()
@@ -1148,8 +1131,7 @@ suspend fun SupabaseClient.resolveReportRemote(reportId: String, authToken: Stri
         val json = JSONObject().apply { put("is_resolved", true) }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/user_reports?id=eq.$reportId")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Content-Type", "application/json")
             .patch(json.toString().toRequestBody(jsonMediaType))
             .build()
@@ -1168,8 +1150,7 @@ suspend fun SupabaseClient.deleteReportRemote(reportId: String, authToken: Strin
     try {
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/user_reports?id=eq.$reportId")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .delete()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -1228,8 +1209,7 @@ suspend fun SupabaseClient.publishNewsArticleRemote(article: NewsArticle, authTo
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/news_articles")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Prefer", "resolution=merge-duplicates")
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
@@ -1250,8 +1230,7 @@ suspend fun SupabaseClient.deleteNewsArticleRemote(articleId: String, authToken:
     try {
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/news_articles?id=eq.$articleId")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .delete()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -1331,8 +1310,7 @@ suspend fun SupabaseClient.upsertAdCampaignRemote(campaign: AdCampaign, authToke
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/ad_campaigns")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Prefer", "resolution=merge-duplicates")
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
@@ -1367,8 +1345,7 @@ suspend fun SupabaseClient.recordAdEventRemote(
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/ad_event_logs")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
             .build()
@@ -1463,8 +1440,7 @@ suspend fun SupabaseClient.insertPlatformWithdrawalRecord(
         }
         val req = Request.Builder()
             .url("${baseUrl()}/rest/v1/withdrawal_transactions")
-            .addHeader("apikey", anonKey())
-            .addHeader("Authorization", "Bearer ${userBearer(authToken)}")
+            .withSupabaseHeaders(authToken)
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
             .build()

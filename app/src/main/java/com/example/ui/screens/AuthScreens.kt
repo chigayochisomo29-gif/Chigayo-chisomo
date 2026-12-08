@@ -60,6 +60,7 @@ fun SignInScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -182,7 +183,10 @@ fun SignInScreen(
                 ) {
                     OutlinedTextField(
                         value = email,
-                        onValueChange = { email = it },
+                        onValueChange = {
+                            email = it
+                            authError = null
+                        },
                         label = { Text("Email address") },
                         leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = ZestCyan) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -195,7 +199,10 @@ fun SignInScreen(
 
                     OutlinedTextField(
                         value = password,
-                        onValueChange = { password = it },
+                        onValueChange = {
+                            password = it
+                            authError = null
+                        },
                         label = { Text("Password") },
                         leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = ZestCyan) },
                         trailingIcon = {
@@ -215,15 +222,39 @@ fun SignInScreen(
                         shape = RoundedCornerShape(12.dp)
                     )
 
+                    if (!authError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ZestRed.copy(alpha = 0.14f),
+                            border = BorderStroke(0.8.dp, ZestRed.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = authError!!,
+                                color = ZestRed,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+
                     Button(
                         onClick = {
-                            if (email.isNotBlank() && password.isNotBlank()) {
-                                isLoading = true
-                                viewModel.signIn(email.trim(), password) { _, _ ->
-                                    isLoading = false
-                                }
-                            } else {
-                                viewModel.showToast("Please enter both email and password")
+                            val cleanEmail = email.trim()
+                            if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+                                authError = "Please enter a valid email address."
+                                return@Button
+                            }
+                            if (password.isBlank()) {
+                                authError = "Please enter your password."
+                                return@Button
+                            }
+                            authError = null
+                            isLoading = true
+                            viewModel.signIn(cleanEmail, password) { success, msg ->
+                                isLoading = false
+                                if (!success) authError = msg
                             }
                         },
                         enabled = !isLoading,
@@ -280,6 +311,7 @@ fun SignUpScreen(
     var selectedRole by remember { mutableStateOf(UserRole.LISTENER) }
     var isLoading by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
+    var signUpError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -392,29 +424,42 @@ fun SignUpScreen(
                 ) {
                     OutlinedTextField(
                         value = fullName,
-                        onValueChange = { fullName = it },
+                        onValueChange = {
+                            fullName = it
+                            signUpError = null
+                        },
                         label = { Text("Full Name or Stage Name") },
                         leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = ZestCyan) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("signup_name_field"),
                         shape = RoundedCornerShape(12.dp)
                     )
 
                     OutlinedTextField(
                         value = email,
-                        onValueChange = { email = it },
+                        onValueChange = {
+                            email = it
+                            signUpError = null
+                        },
                         label = { Text("Email address") },
                         leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = ZestCyan) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("signup_email_field"),
                         shape = RoundedCornerShape(12.dp)
                     )
 
                     OutlinedTextField(
                         value = password,
-                        onValueChange = { password = it },
-                        label = { Text("Password") },
+                        onValueChange = {
+                            password = it
+                            signUpError = null
+                        },
+                        label = { Text("Password (min 6 characters)") },
                         leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = ZestCyan) },
                         trailingIcon = {
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -427,7 +472,9 @@ fun SignUpScreen(
                         visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("signup_password_field"),
                         shape = RoundedCornerShape(12.dp)
                     )
 
@@ -468,15 +515,44 @@ fun SignUpScreen(
                         )
                     }
 
+                    if (!signUpError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ZestRed.copy(alpha = 0.14f),
+                            border = BorderStroke(0.8.dp, ZestRed.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = signUpError!!,
+                                color = ZestRed,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+
                     Button(
                         onClick = {
-                            if (fullName.isNotBlank() && email.isNotBlank() && password.isNotBlank()) {
-                                isLoading = true
-                                viewModel.signUp(email.trim(), password, fullName.trim(), selectedRole) { _, _ ->
-                                    isLoading = false
-                                }
-                            } else {
-                                viewModel.showToast("Please fill all required fields")
+                            val cleanName = fullName.trim()
+                            val cleanEmail = email.trim()
+                            if (cleanName.length < 2) {
+                                signUpError = "Enter your full name or stage name (at least 2 characters)."
+                                return@Button
+                            }
+                            if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+                                signUpError = "Please enter a valid email address."
+                                return@Button
+                            }
+                            if (password.length < 6) {
+                                signUpError = "Password must be at least 6 characters long."
+                                return@Button
+                            }
+                            signUpError = null
+                            isLoading = true
+                            viewModel.signUp(cleanEmail, password, cleanName, selectedRole) { success, msg ->
+                                isLoading = false
+                                if (!success) signUpError = msg
                             }
                         },
                         enabled = !isLoading,
@@ -675,7 +751,9 @@ fun VerifyOtpScreen(
     var otpCode by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var isResending by remember { mutableStateOf(false) }
-    var resendCooldown by remember { mutableIntStateOf(60) }
+    var resendCooldown by remember(email, flowType) {
+        mutableIntStateOf(if (flowType == OtpFlowType.LOGIN_UNCONFIRMED) 0 else 60)
+    }
     var otpExpirySeconds by remember(email) {
         mutableLongStateOf(viewModel.getPendingOtpRemainingSeconds(email).coerceAtLeast(0L))
     }

@@ -68,7 +68,7 @@ object SupabaseConfig {
         }
 
     val isConfigured: Boolean
-        get() = supabaseUrl.isNotBlank() && isValidSupabaseJwt(supabaseAnonKey)
+        get() = supabaseUrl.isNotBlank() && isValidSupabaseApiKey(supabaseAnonKey)
 
     val isGoogleSignInConfigured: Boolean
         get() = isConfigured && googleWebClientId.isNotBlank()
@@ -105,6 +105,18 @@ object SupabaseConfig {
         editor.apply()
     }
 
+    fun isPublishableKey(token: String?): Boolean {
+        if (token.isNullOrBlank()) return false
+        val clean = token.trim()
+        if (clean.contains("placeholder", ignoreCase = true) ||
+            clean.contains("dummy", ignoreCase = true) ||
+            clean.startsWith("sb_secret_", ignoreCase = true)
+        ) {
+            return false
+        }
+        return clean.startsWith("sb_publishable_", ignoreCase = false) && clean.length >= 20
+    }
+
     fun isValidSupabaseJwt(token: String?): Boolean {
         if (token.isNullOrBlank()) return false
         val clean = token.trim()
@@ -116,6 +128,10 @@ object SupabaseConfig {
         }
         val segments = clean.split(".")
         return clean.startsWith("eyJ") && segments.size == 3 && segments.all { it.length >= 6 } && clean.length >= 40
+    }
+
+    fun isValidSupabaseApiKey(token: String?): Boolean {
+        return isValidSupabaseJwt(token) || isPublishableKey(token)
     }
 
     fun sanitizeUrl(rawUrl: String?): String {
@@ -155,6 +171,7 @@ object SupabaseConfig {
             trimmed.equals("placeholder_key", ignoreCase = true) ||
             trimmed.contains("placeholder", ignoreCase = true) ||
             trimmed.contains("dummy", ignoreCase = true) ||
+            trimmed.startsWith("sb_secret_", ignoreCase = true) ||
             trimmed == "212008" ||
             trimmed.length < 20
         ) {

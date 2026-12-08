@@ -25,6 +25,7 @@ import com.example.data.model.PublicationStatus
 import com.example.data.model.UploadJob
 import com.example.data.model.UploadJobState
 import com.example.data.model.UserNotification
+import com.example.data.model.NewsArticle
 
 @Entity(tableName = "cached_songs")
 data class SongEntity(
@@ -672,14 +673,36 @@ data class PlaylistSongEntity(
 
 @Entity(
     tableName = "user_listening_history",
-    indices = [Index(value = ["userId", "songId"])]
+    indices = [Index(value = ["userId", "songId"]), Index(value = ["userId", "playedAt"])]
 )
 data class UserListeningHistoryEntity(
     @PrimaryKey val id: String, // "hist_${userId}_${songId}"
     val userId: String,
     val songId: String,
-    val playedAt: Long = System.currentTimeMillis()
-)
+    val playedAt: Long = System.currentTimeMillis(),
+    val songTitle: String = "",
+    val artistId: String = "",
+    val artistName: String = "",
+    val coverUrl: String? = null,
+    val audioUrl: String = "",
+    val genre: String = "Afro-Pop",
+    val durationSeconds: Int = 210,
+    val playCount: Int = 1,
+    val pendingRemoteSyncCount: Int = 0,
+    val lastSyncedAt: Long = 0L
+) {
+    fun toFallbackSong(): Song = Song(
+        id = songId,
+        title = songTitle.ifBlank { "Cached Track" },
+        artistId = artistId.ifBlank { "cached_artist" },
+        artistName = artistName.ifBlank { "Malawian Artist" },
+        coverUrl = coverUrl,
+        audioUrl = audioUrl,
+        durationSeconds = durationSeconds,
+        genre = genre.ifBlank { "Afro-Pop" },
+        approved = true
+    )
+}
 
 @Entity(
     tableName = "upload_jobs",
@@ -806,6 +829,58 @@ data class UserNotificationEntity(
             referenceId = model.referenceId,
             isRead = model.isRead,
             createdAt = model.createdAt
+        )
+    }
+}
+
+@Entity(tableName = "cached_news_articles")
+data class NewsArticleEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val summary: String,
+    val content: String,
+    val category: String = "Malawi Music",
+    val author: String = "Zest Editorial",
+    val date: String = "Today",
+    val imageUrl: String? = null,
+    val isLiveNews: Boolean = false,
+    val isSponsored: Boolean = false,
+    val sponsorName: String? = null,
+    val sponsorActionUrl: String? = null,
+    val sponsorActionLabel: String? = null,
+    val cachedAt: Long = System.currentTimeMillis()
+) {
+    fun toModel(): NewsArticle = NewsArticle(
+        id = id,
+        title = title,
+        summary = summary,
+        content = content,
+        category = category,
+        author = author,
+        date = date,
+        imageUrl = imageUrl,
+        isLiveNews = isLiveNews,
+        isSponsored = isSponsored,
+        sponsorName = sponsorName,
+        sponsorActionUrl = sponsorActionUrl,
+        sponsorActionLabel = sponsorActionLabel
+    )
+
+    companion object {
+        fun fromModel(model: NewsArticle): NewsArticleEntity = NewsArticleEntity(
+            id = model.id,
+            title = model.title,
+            summary = model.summary,
+            content = model.content,
+            category = model.category,
+            author = model.author,
+            date = model.date,
+            imageUrl = model.imageUrl,
+            isLiveNews = model.isLiveNews,
+            isSponsored = model.isSponsored,
+            sponsorName = model.sponsorName,
+            sponsorActionUrl = model.sponsorActionUrl,
+            sponsorActionLabel = model.sponsorActionLabel
         )
     }
 }

@@ -455,12 +455,14 @@ fun UploadMusicScreen(
                 artistUploadJobs.take(8).forEach { job ->
                     val isFailed = job.state == UploadJobState.FAILED
                     val isCompleted = job.state == UploadJobState.COMPLETED
+                    val isStoredQueued = job.state == UploadJobState.QUEUED && job.progress >= 0.99f
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = when {
                                 isFailed -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
                                 isCompleted -> NeonEmerald.copy(alpha = 0.12f)
+                                isStoredQueued -> ElectricCyan.copy(alpha = 0.10f)
                                 else -> MaterialTheme.colorScheme.surfaceVariant
                             }
                         ),
@@ -492,6 +494,7 @@ fun UploadMusicScreen(
                                     shape = RoundedCornerShape(6.dp),
                                     color = when {
                                         isCompleted -> NeonEmerald.copy(alpha = 0.2f)
+                                        isStoredQueued -> ElectricCyan.copy(alpha = 0.2f)
                                         isFailed -> MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
                                         else -> ZestAmber.copy(alpha = 0.2f)
                                     }
@@ -500,6 +503,7 @@ fun UploadMusicScreen(
                                         text = when {
                                             isCompleted && job.audioBucket == AudioStorageValidator.BUCKET_PRIVATE_UPLOADS -> "AWAITING APPROVAL"
                                             isCompleted -> "PUBLISHED"
+                                            isStoredQueued -> "KEPT IN APP DB"
                                             isFailed -> "FAILED (RETRYABLE)"
                                             else -> job.state.name
                                         },
@@ -507,6 +511,7 @@ fun UploadMusicScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = when {
                                             isCompleted -> NeonEmerald
+                                            isStoredQueued -> ElectricCyan
                                             isFailed -> MaterialTheme.colorScheme.error
                                             else -> ZestAmber
                                         },
@@ -519,11 +524,11 @@ fun UploadMusicScreen(
                                 Text(
                                     text = job.errorMessage,
                                     fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = if (isStoredQueued) ElectricCyan else MaterialTheme.colorScheme.error
                                 )
                             }
 
-                            if (isFailed) {
+                            if (isFailed || isStoredQueued) {
                                 Button(
                                     onClick = {
                                         isUploading = true
@@ -532,14 +537,26 @@ fun UploadMusicScreen(
                                         }
                                     },
                                     enabled = !isUploading,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isStoredQueued) ElectricCyan else ZestOrange
+                                    ),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                     modifier = Modifier.testTag("retry_upload_${job.id}")
                                 ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                                    Icon(
+                                        imageVector = if (isStoredQueued) Icons.Default.CloudSync else Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (isStoredQueued) Color.Black else Color.White
+                                    )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Retry Upload (Attempt #${job.retryCount + 1})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (isStoredQueued) "Sync to Supabase Cloud" else "Retry Upload (Attempt #${job.retryCount + 1})",
+                                        color = if (isStoredQueued) Color.Black else Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }

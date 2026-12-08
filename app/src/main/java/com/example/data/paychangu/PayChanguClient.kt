@@ -377,7 +377,7 @@ class PayChanguClient(
                         referenceId = root.optString("external_reference")
                             .ifBlank { root.optString("reference_id", withdrawalId) },
                         status = status,
-                        amountMwk = 0.0,
+                        amountMwk = root.optDouble("amount_mwk", 0.0),
                         message = root.optString("message", "Payout status: $status"),
                         rawStatus = status,
                         verified = root.optBoolean("success", false)
@@ -386,6 +386,145 @@ class PayChanguClient(
             }
         } catch (e: IOException) {
             Result.failure(IOException("Network error contacting payout processor: ${e.message}", e))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Dispatches a direct Master Admin platform wallet withdrawal to Airtel Money or TNM Mpamba
+     * through Supabase Edge Function `payout-processor` (`INITIATE_PLATFORM_PAYOUT`).
+     */
+    suspend fun initiatePlatformPayout(
+        authToken: String?,
+        destination: PayoutDestination,
+        phoneNumber: String,
+        amountMwk: Double,
+        feeMwk: Double,
+        netPayoutMwk: Double,
+        recipientName: String,
+        recipientEmail: String,
+        referenceId: String,
+        idempotencyKey: String
+    ): Result<PayChanguTransactionResult> = withContext(Dispatchers.IO) {
+        if (!PayChanguOperatorMatcher.isValidMalawiPhone(destination, phoneNumber)) {
+            return@withContext Result.failure(
+                IllegalArgumentException(
+                    "Invalid ${destination.displayName} number. Use prefix ${destination.prefixes.joinToString("/")} (10 digits)."
+                )
+            )
+        }
+        val authRes = requireAuthContext(authToken)
+        if (authRes.isFailure) return@withContext Result.failure(authRes.exceptionOrNull()!!)
+        val (anonKey, jwt) = authRes.getOrThrow()
+
+        try {
+            val payload = JSONObject().apply {
+                put("admin_action", "INITIATE_PLATFORM_PAYOUT")
+                put("wallet_type", "PLATFORM")
+                put("destination", destination.name)
+                put("phone_number", PayChanguOperatorMatcher.formatMalawiPhone(phoneNumber))
+                put("amount_mwk", amountMwk)
+                put("fee_mwk", feeMwk)
+                put("net_payout_mwk", netPayoutMwk)
+                put("recipient_name", recipientName)
+                put("recipient_email", recipientEmail)
+                put("reference_id", referenceId)
+                put("idempotency_key", idempotencyKey)
+            }
+            val req = Request.Builder()
+                .url(edgeUrl("payout-processor"))
+                .addHeader("Accept", "application/json")
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $jwt")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(
+                        Exception(extractErrorMessage(body, "Platform PayChangu payout failed (HTTP ${resp.code})"))
+                    )
+                }
+                val root = JSONObject(body)
+                val status = root.optString("status", "PROCESSING")
+                val isCompleted = status.equals("COMPLETED", ignoreCase = true) ||
+                    status.equals("SUCCESSFUL", ignoreCase = true) ||
+                    status.equals("SUCCESS", ignoreCase = true)
+                Result.success(
+                    PayChanguTransactionResult(
+                        referenceId = root.optString("external_reference")
+                            .ifBlank { root.optString("reference_id", referenceId) },
+                        status = status,
+                        amountMwk = root.optDouble("amount_mwk", amountMwk),
+                        message = root.optString("message", "Payout status: $status"),
+                        rawStatus = root.optString("gateway_mode", status),
+                        verified = isCompleted
+                    )
+                )
+            }
+        } catch (e: IOException) {
+            Result.failure(IOException("Network error contacting platform payout processor: ${e.message}", e))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Queries PayChangu outgoing payout details via Supabase Edge Function `payout-processor` (`VERIFY_PAYOUT`).
+     */
+    suspend fun verifyPayoutStatus(
+        authToken: String?,
+        referenceId: String,
+        walletType: String = "PLATFORM",
+        withdrawalId: String? = null
+    ): Result<PayChanguTransactionResult> = withContext(Dispatchers.IO) {
+        val authRes = requireAuthContext(authToken)
+        if (authRes.isFailure) return@withContext Result.failure(authRes.exceptionOrNull()!!)
+        val (anonKey, jwt) = authRes.getOrThrow()
+
+        try {
+            val payload = JSONObject().apply {
+                put("admin_action", "VERIFY_PAYOUT")
+                put("wallet_type", walletType)
+                put("reference_id", referenceId)
+                put("charge_id", referenceId)
+                if (!withdrawalId.isNullOrBlank()) put("withdrawal_id", withdrawalId)
+            }
+            val req = Request.Builder()
+                .url(edgeUrl("payout-processor"))
+                .addHeader("Accept", "application/json")
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $jwt")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(
+                        Exception(extractErrorMessage(body, "Payout status verification failed (HTTP ${resp.code})"))
+                    )
+                }
+                val root = JSONObject(body)
+                val status = root.optString("status", "PROCESSING")
+                Result.success(
+                    PayChanguTransactionResult(
+                        referenceId = root.optString("external_reference")
+                            .ifBlank { root.optString("reference_id", referenceId) },
+                        status = status,
+                        amountMwk = root.optDouble("amount_mwk", 0.0),
+                        message = root.optString("message", "Payout status: $status"),
+                        rawStatus = root.optString("raw_status", status),
+                        verified = root.optBoolean("verified", false)
+                    )
+                )
+            }
+        } catch (e: IOException) {
+            Result.failure(IOException("Network error verifying PayChangu payout: ${e.message}", e))
         } catch (e: Exception) {
             Result.failure(e)
         }

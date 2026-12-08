@@ -38,9 +38,15 @@ class SupabaseStorageClient {
         const val BUCKET_PRIVATE_UPLOADS = AudioStorageValidator.BUCKET_PRIVATE_UPLOADS
     }
 
-    private fun authHeader(authToken: String?): String {
-        val clean = authToken?.takeIf { it.isNotBlank() && !it.startsWith("local_") && !it.startsWith("google_oauth_token_") }
-        return "Bearer ${clean ?: SupabaseConfig.supabaseAnonKey}"
+    private fun Request.Builder.withStorageAuth(authToken: String?): Request.Builder {
+        addHeader("apikey", SupabaseConfig.supabaseAnonKey)
+        val clean = authToken?.takeIf {
+            it.isNotBlank() && !it.startsWith("local_") && !it.startsWith("google_oauth_token_")
+        } ?: SupabaseConfig.supabaseAnonKey.takeIf { SupabaseConfig.isValidSupabaseJwt(it) }
+        if (!clean.isNullOrBlank()) {
+            addHeader("Authorization", "Bearer $clean")
+        }
+        return this
     }
 
     fun getPublicUrl(bucket: String, objectPath: String): String {
@@ -78,8 +84,7 @@ class SupabaseStorageClient {
             )
             val request = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                .addHeader("Authorization", authHeader(authToken))
+                .withStorageAuth(authToken)
                 .addHeader("x-upsert", upsert.toString())
                 .post(countingBody)
                 .build()
@@ -119,8 +124,7 @@ class SupabaseStorageClient {
         try {
             val request = Request.Builder()
                 .url(targetUrl)
-                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                .addHeader("Authorization", authHeader(authToken))
+                .withStorageAuth(authToken)
                 .head()
                 .build()
 
@@ -159,8 +163,7 @@ class SupabaseStorageClient {
             }
             val req = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                .addHeader("Authorization", authHeader(authToken))
+                .withStorageAuth(authToken)
                 .addHeader("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
@@ -208,8 +211,7 @@ class SupabaseStorageClient {
             }
             val request = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                .addHeader("Authorization", authHeader(authToken))
+                .withStorageAuth(authToken)
                 .addHeader("Content-Type", "application/json")
                 .post(json.toString().toRequestBody(jsonMediaType))
                 .build()
@@ -295,8 +297,7 @@ class SupabaseStorageClient {
         }
         val req = Request.Builder()
             .url(url)
-            .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-            .addHeader("Authorization", authHeader(authToken))
+            .withStorageAuth(authToken)
             .addHeader("Content-Type", "application/json")
             .post(json.toString().toRequestBody(jsonMediaType))
             .build()
@@ -350,8 +351,7 @@ class SupabaseStorageClient {
             }
             val req = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                .addHeader("Authorization", authHeader(authToken))
+                .withStorageAuth(authToken)
                 .addHeader("Content-Type", "application/json")
                 .delete(payload.toString().toRequestBody(jsonMediaType))
                 .build()
@@ -444,8 +444,7 @@ class SupabaseStorageClient {
             }
             val req = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                .addHeader("Authorization", authHeader(authToken))
+                .withStorageAuth(authToken)
                 .addHeader("Prefer", "resolution=merge-duplicates")
                 .addHeader("Content-Type", "application/json")
                 .post(json.toString().toRequestBody(jsonMediaType))
@@ -483,8 +482,7 @@ class SupabaseStorageClient {
             }
             val req = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                .addHeader("Authorization", authHeader(authToken))
+                .withStorageAuth(authToken)
                 .addHeader("Prefer", "resolution=merge-duplicates")
                 .addHeader("Content-Type", "application/json")
                 .post(json.toString().toRequestBody(jsonMediaType))
@@ -502,8 +500,7 @@ class SupabaseStorageClient {
         try {
             val req = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                .addHeader("Authorization", authHeader(authToken))
+                .withStorageAuth(authToken)
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -569,8 +566,7 @@ class SupabaseStorageClient {
         try {
             val req = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                .addHeader("Authorization", authHeader(authToken))
+                .withStorageAuth(authToken)
                 .delete()
                 .build()
             httpClient.newCall(req).execute().close()
@@ -590,8 +586,7 @@ class SupabaseStorageClient {
         try {
             val reqBuilder = Request.Builder().url(url).get()
             if (url.contains(SupabaseConfig.supabaseUrl) && SupabaseConfig.isConfigured) {
-                reqBuilder.addHeader("apikey", SupabaseConfig.supabaseAnonKey)
-                reqBuilder.addHeader("Authorization", authHeader(authToken))
+                reqBuilder.withStorageAuth(authToken)
             }
 
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->

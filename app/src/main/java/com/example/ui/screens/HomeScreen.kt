@@ -16,6 +16,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +39,7 @@ import com.example.ui.theme.*
 import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: ZestViewModel,
@@ -58,6 +62,9 @@ fun HomeScreen(
     val selectedLanguage by viewModel.selectedLanguage.collectAsState()
     val userNotifications by viewModel.userNotifications.collectAsState()
     val isDarkTheme by viewModel.isDarkTheme.collectAsState()
+    val isFeedRefreshing by viewModel.isFeedRefreshing.collectAsState()
+    val recentlyPlayedSongs by viewModel.recentlyPlayedSongs.collectAsState()
+    val pullToRefreshState = rememberPullToRefreshState()
 
     val unreadNotificationsCount = remember(userNotifications) {
         userNotifications.count { !it.isRead }
@@ -152,11 +159,28 @@ fun HomeScreen(
         discoverAdCampaign?.let { viewModel.recordAdImpression(it.id) }
     }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = isFeedRefreshing,
+        onRefresh = { viewModel.refreshMusicFeed() },
+        state = pullToRefreshState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                modifier = Modifier.align(Alignment.TopCenter),
+                isRefreshing = isFeedRefreshing,
+                state = pullToRefreshState,
+                containerColor = cardColor,
+                color = ZestBluePrimary
+            )
+        },
         modifier = modifier
             .fillMaxSize()
             .background(bgColor)
             .statusBarsPadding()
+            .testTag("home_pull_to_refresh")
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
             .testTag("home_screen"),
         contentPadding = PaddingValues(bottom = 140.dp)
     ) {
@@ -506,6 +530,35 @@ fun HomeScreen(
                                 song = song,
                                 isPlayingCurrent = currentSong?.id == song.id && isPlaying,
                                 onPlay = { viewModel.playSong(song, trendingSongs) },
+                                onMenuClick = { selectedSongForMenu = song }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ====================================================================
+        // 4B. RECENTLY PLAYED (LOCALLY CACHED IN ROOM FOR OFFLINE ACCESS)
+        // ====================================================================
+        if (recentlyPlayedSongs.isNotEmpty()) {
+            item {
+                Column(modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)) {
+                    SectionHeaderRow(
+                        title = "Recently Played",
+                        actionText = "Library",
+                        onActionClick = { viewModel.navigateTo(Screen.Library) }
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.testTag("home_recently_played_row")
+                    ) {
+                        items(recentlyPlayedSongs.take(10), key = { "recent_${it.id}" }) { song ->
+                            HorizontalMusicCard(
+                                song = song,
+                                isPlayingCurrent = currentSong?.id == song.id && isPlaying,
+                                onPlay = { viewModel.playSong(song, recentlyPlayedSongs) },
                                 onMenuClick = { selectedSongForMenu = song }
                             )
                         }
@@ -936,6 +989,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 
     // ====================================================================

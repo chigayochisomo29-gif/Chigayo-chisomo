@@ -63,37 +63,120 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         _toastMessage.value = null
     }
 
-    // Dark/Light Theme
-    private val _isDarkTheme = MutableStateFlow(repository.sessionManager.isDarkTheme)
-    val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
+    // Dark/Light Theme, Language, Data Saver & Live Sync State (directly backed by Repository + Supabase)
+    val isDarkTheme: StateFlow<Boolean> = repository.isDarkTheme
+    val selectedLanguage: StateFlow<String> = repository.selectedLanguage
+    val isDataSaverEnabled: StateFlow<Boolean> = repository.isDataSaverEnabled
+    val lastSettingsSyncTime: StateFlow<Long?> = repository.lastSettingsSyncTime
+    val isSettingsSyncing: StateFlow<Boolean> = repository.isSettingsSyncing
 
     fun toggleTheme() {
-        val next = !_isDarkTheme.value
-        _isDarkTheme.value = next
-        repository.sessionManager.isDarkTheme = next
-        viewModelScope.launch { repository.syncCurrentAccountPreferences() }
+        val next = !isDarkTheme.value
+        repository.updateDarkTheme(next)
     }
 
-    // Language & Data Saver Settings (must be declared before init {})
-    private val _selectedLanguage = MutableStateFlow(repository.sessionManager.getSelectedLanguage())
-    val selectedLanguage: StateFlow<String> = _selectedLanguage.asStateFlow()
-
     fun setAppLanguage(lang: String) {
-        _selectedLanguage.value = lang
-        repository.sessionManager.saveSelectedLanguage(lang)
-        viewModelScope.launch { repository.syncCurrentAccountPreferences() }
+        repository.updateSelectedLanguage(lang)
         showToast("Language changed to $lang")
     }
 
-    private val _isDataSaverEnabled = MutableStateFlow(repository.sessionManager.isDataSaverEnabled())
-    val isDataSaverEnabled: StateFlow<Boolean> = _isDataSaverEnabled.asStateFlow()
-
     fun toggleDataSaver() {
-        val next = !_isDataSaverEnabled.value
-        _isDataSaverEnabled.value = next
-        repository.sessionManager.saveDataSaverEnabled(next)
-        viewModelScope.launch { repository.syncCurrentAccountPreferences() }
+        val next = !isDataSaverEnabled.value
+        repository.updateDataSaverEnabled(next)
         showToast(if (next) "Data Saver enabled (Low bandwidth audio)" else "Data Saver disabled (Full HQ)")
+    }
+
+    fun refreshLiveSettingsFromCloud(showConfirmation: Boolean = false) {
+        viewModelScope.launch {
+            val res = repository.refreshLiveSettingsFromCloud()
+            if (showConfirmation) {
+                if (res.isSuccess) {
+                    showToast("Settings synced live with Supabase.")
+                } else {
+                    showToast(res.exceptionOrNull()?.message ?: "Showing local cached settings.")
+                }
+            }
+        }
+    }
+
+    fun clearAudioCache() {
+        viewModelScope.launch {
+            val count = repository.clearAudioCache()
+            showToast(
+                if (count > 0) "Cleared $count temporary cache item(s). Uploaded & saved tracks preserved."
+                else "Temporary audio cache is already clean. Uploaded & saved tracks preserved."
+            )
+        }
+    }
+
+    fun testSupabaseLiveConnection(
+        overrideUrl: String? = null,
+        overrideAnonKey: String? = null,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.supabaseClient.testConnection(
+                overrideUrl = overrideUrl,
+                overrideAnonKey = overrideAnonKey
+            )
+            if (res.isSuccess) {
+                val msg = res.getOrNull() ?: "Success: Realtime Supabase connection established."
+                onResult(true, msg)
+            } else {
+                val err = "Error: ${res.exceptionOrNull()?.message ?: "Supabase connection failed."}"
+                onResult(false, err)
+            }
+        }
+    }
+
+    fun saveAndSyncLiveBackendConfig(
+        url: String,
+        anonKey: String,
+        googleClientId: String,
+        payChanguPublicKey: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveAndSyncLiveBackendConfig(
+                url = url,
+                anonKey = anonKey,
+                googleClientId = googleClientId,
+                payChanguPublicKey = payChanguPublicKey
+            )
+            if (res.isSuccess) {
+                val msg = res.getOrThrow()
+                showToast("Backend & PayChangu config saved & synced live!")
+                onResult(true, msg)
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Unable to verify live backend config."
+                showToast(err)
+                onResult(false, err)
+            }
+        }
+    }
+
+    private val _isFeedRefreshing = MutableStateFlow(false)
+    val isFeedRefreshing: StateFlow<Boolean> = _isFeedRefreshing.asStateFlow()
+
+    fun refreshMusicFeed() {
+        if (_isFeedRefreshing.value) return
+        viewModelScope.launch {
+            _isFeedRefreshing.value = true
+            try {
+                val result = repository.forceRefreshFromSupabase()
+                if (result.isSuccess) {
+                    val count = result.getOrDefault(0)
+                    showToast(
+                        if (count > 0) "Feed refreshed ($count tracks synced from Supabase)"
+                        else "Feed refreshed from Supabase"
+                    )
+                } else {
+                    showToast(result.exceptionOrNull()?.message ?: "Unable to refresh feed from Supabase")
+                }
+            } finally {
+                _isFeedRefreshing.value = false
+            }
+        }
     }
 
     // Data from Room Repository & Cloud Storage
@@ -139,6 +222,29 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
 
     val artists: StateFlow<List<Artist>> = repository.artists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val isOnline: StateFlow<Boolean> = repository.isOnline
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val playHistoryItems: StateFlow<List<PlayHistoryItem>> = currentUser
+        .flatMapLatest { user ->
+            repository.getPlayHistoryItems(user?.id ?: "guest_local")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val recentlyPlayedSongs: StateFlow<List<Song>> = currentUser
+        .flatMapLatest { user ->
+            repository.getRecentlyPlayedSongs(user?.id ?: "guest_local")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun clearPlayHistory() {
+        viewModelScope.launch {
+            repository.clearListeningHistory()
+            showToast("Play history cleared.")
+        }
+    }
 
     // Selected artist for streaming insights
     private val _selectedInsightsArtistId = MutableStateFlow<String?>(null)
@@ -401,15 +507,12 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
 
     fun verifyAndSettlePayChanguPayout(tx: WithdrawalTransaction) {
         viewModelScope.launch {
-            val res = repository.verifyPayChanguPayment(tx.providerRef, isDirectCharge = true)
-            val fallbackRes = if (res.isFailure) {
-                repository.verifyPayChanguPayment(tx.providerRef, isDirectCharge = false)
-            } else res
-            if (fallbackRes.isFailure) {
-                showToast("Gateway check failed: ${fallbackRes.exceptionOrNull()?.message}")
+            val res = repository.verifyPayChanguPayoutStatus(tx)
+            if (res.isFailure) {
+                showToast("PayChangu payout check failed: ${res.exceptionOrNull()?.message}")
                 return@launch
             }
-            val gatewayTx = fallbackRes.getOrThrow()
+            val gatewayTx = res.getOrThrow()
             val normalized = gatewayTx.status.lowercase()
             when (normalized) {
                 "success", "successful", "completed" -> {
@@ -521,13 +624,6 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         }
         playerManager.onSleepTimerFinished = {
             showToast("Sleep timer finished: Playback paused.")
-        }
-        viewModelScope.launch {
-            currentUser.collect {
-                _selectedLanguage.value = repository.sessionManager.getSelectedLanguage()
-                _isDataSaverEnabled.value = repository.sessionManager.isDataSaverEnabled()
-                _isDarkTheme.value = repository.sessionManager.isDarkTheme
-            }
         }
         viewModelScope.launch {
             repository.sessionExpiredMessage.collect { msg ->
@@ -734,7 +830,7 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val (resolvedUrl, headers) = repository.resolvePlayableStream(song)
             playerManager.playSong(song, q, resolvedUrl, headers)
-            repository.recordSongPlay(song.id)
+            repository.recordSongPlay(song)
         }
     }
 
@@ -848,7 +944,8 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val ex = res.exceptionOrNull()
                 if (ex is SupabaseEmailNotConfirmedException) {
-                    showToast(ex.message ?: "Email not verified yet.")
+                    showToast("Please verify your email to finish activating your account.")
+                    repository.resendEmailSignupOtp(ex.email)
                     navigateTo(Screen.VerifyOtp(email = ex.email, flowType = OtpFlowType.LOGIN_UNCONFIRMED))
                     onResult(false, ex.message ?: "Email not verified")
                 } else {
@@ -1086,10 +1183,10 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
             )
             if (res.isSuccess) {
                 val uploaded = res.getOrThrow()
-                val msg = if (uploaded.isPublished) {
-                    "Verified & published '${uploaded.title}' to cloud storage ('music' bucket)!"
-                } else {
-                    "Uploaded & verified '${uploaded.title}' in 'private-uploads'. Pending Master Admin approval."
+                val msg = when {
+                    !uploaded.isCloudStored -> "Saved '${uploaded.title}' in app database! It stays stored until deleted and will auto-sync to Supabase when online."
+                    uploaded.isPublished -> "Verified & published '${uploaded.title}' to cloud storage ('music' bucket)!"
+                    else -> "Uploaded & verified '${uploaded.title}' in 'private-uploads'. Pending Master Admin approval."
                 }
                 showToast(msg)
                 onComplete(true, msg)
@@ -1475,6 +1572,24 @@ class ZestViewModel(application: Application) : AndroidViewModel(application) {
     fun adminSetRoyaltyRate(rate: Double) {
         repository.adminUpdatePayoutConfig(royaltyRate = rate)
         showToast("Configured Royalty Rate: MK %.2f per stream".format(rate))
+    }
+
+    fun adminUpdateRoyaltySettings(rate: Double, minWithdrawal: Double) {
+        val safeRate = rate.coerceIn(0.5, 500.0)
+        val safeMin = minWithdrawal.coerceIn(500.0, 1_000_000.0)
+        repository.adminUpdatePayoutConfig(royaltyRate = safeRate, minWithdrawal = safeMin)
+        showToast("Updated Royalty: MK %.2f/stream • Min Withdrawal: MK %,.0f".format(safeRate, safeMin))
+    }
+
+    fun adminToggleDisbursementRail(
+        airtelEnabled: Boolean = payoutConfig.value.airtelDisbursementsEnabled,
+        tnmEnabled: Boolean = payoutConfig.value.tnmMpambaDisbursementsEnabled
+    ) {
+        repository.adminUpdatePayoutConfig(
+            airtelEnabled = airtelEnabled,
+            mpambaEnabled = tnmEnabled
+        )
+        showToast("Mobile Money payout switches saved live.")
     }
 
     // ====================================================================

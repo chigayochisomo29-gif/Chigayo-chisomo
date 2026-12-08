@@ -34,23 +34,24 @@ DECLARE
     v_role public.app_role;
     v_is_verified BOOLEAN;
 BEGIN
-    v_email := COALESCE(NEW.email, '');
+    v_email := LOWER(TRIM(COALESCE(NEW.email, '')));
     v_name := COALESCE(
-        NULLIF(NEW.raw_user_meta_data ->> 'full_name', ''),
-        NULLIF(NEW.raw_user_meta_data ->> 'name', ''),
-        SPLIT_PART(v_email, '@', 1),
+        NULLIF(TRIM(NEW.raw_user_meta_data ->> 'full_name'), ''),
+        NULLIF(TRIM(NEW.raw_user_meta_data ->> 'name'), ''),
+        NULLIF(SPLIT_PART(v_email, '@', 1), ''),
         'Zest Listener'
     );
     v_username := COALESCE(
-        NULLIF(NEW.raw_user_meta_data ->> 'username', ''),
-        SPLIT_PART(v_email, '@', 1)
+        NULLIF(TRIM(NEW.raw_user_meta_data ->> 'username'), ''),
+        NULLIF(SPLIT_PART(v_email, '@', 1), ''),
+        'zestuser'
     );
     v_avatar := COALESCE(
         NULLIF(NEW.raw_user_meta_data ->> 'avatar_url', ''),
         NULLIF(NEW.raw_user_meta_data ->> 'picture', '')
     );
 
-    IF LOWER(v_email) = 'chigayochisomo29@gmail.com' THEN
+    IF v_email = 'chigayochisomo29@gmail.com' THEN
         v_role := 'admin'::public.app_role;
         v_is_verified := TRUE;
     ELSIF LOWER(COALESCE(NEW.raw_user_meta_data ->> 'role', 'listener')) = 'artist' THEN
@@ -61,8 +62,15 @@ BEGIN
         v_is_verified := FALSE;
     END IF;
 
+    IF v_email <> '' THEN
+        DELETE FROM public.profiles p
+        WHERE LOWER(p.email) = v_email
+          AND p.id <> NEW.id
+          AND NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = p.id);
+    END IF;
+
     INSERT INTO public.profiles (id, email, full_name, username, role, avatar_url, is_verified)
-    VALUES (NEW.id, v_email, v_name, v_username, v_role, v_avatar, v_is_verified)
+    VALUES (NEW.id, COALESCE(NEW.email, v_email), v_name, v_username, v_role, v_avatar, v_is_verified)
     ON CONFLICT (id) DO UPDATE SET
         email = EXCLUDED.email,
         full_name = COALESCE(NULLIF(public.profiles.full_name, ''), EXCLUDED.full_name),
@@ -73,6 +81,25 @@ BEGIN
     INSERT INTO public.account_settings (user_id)
     VALUES (NEW.id)
     ON CONFLICT (user_id) DO NOTHING;
+
+    IF v_role = 'artist'::public.app_role THEN
+        INSERT INTO public.artists (
+            id, profile_id, artist_name, bio, avatar_url, verified,
+            followers_count, monthly_listeners, primary_genre, top_city
+        ) VALUES (
+            NEW.id::text, NEW.id, v_name, '', v_avatar, v_is_verified,
+            0, 0, 'Afro-Pop', 'Blantyre'
+        )
+        ON CONFLICT (id) DO UPDATE SET
+            profile_id = COALESCE(public.artists.profile_id, EXCLUDED.profile_id),
+            artist_name = COALESCE(NULLIF(public.artists.artist_name, ''), EXCLUDED.artist_name);
+
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'artist_wallets') THEN
+            INSERT INTO public.artist_wallets (artist_id)
+            VALUES (NEW.id::text)
+            ON CONFLICT (artist_id) DO NOTHING;
+        END IF;
+    END IF;
 
     RETURN NEW;
 END;

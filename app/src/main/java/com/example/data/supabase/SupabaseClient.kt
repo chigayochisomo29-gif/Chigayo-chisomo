@@ -37,6 +37,8 @@ class SupabaseEmailNotConfirmedException(
     message: String = "Email address is not verified yet. Please enter the verification code sent to your inbox."
 ) : Exception(message)
 
+class SupabaseUnauthorizedException(message: String) : Exception(message)
+
 object OAuthPkceHelper {
     fun generateCodeVerifier(): String {
         val bytes = ByteArray(48)
@@ -138,8 +140,6 @@ class SupabaseClient(
 
         val isOwner = SupabaseConfig.isOwnerEmail(email)
         val effectiveRole = if (isOwner) UserRole.ADMIN else if (parsedRole == UserRole.ADMIN) UserRole.LISTENER else parsedRole
-        val emailConfirmed = userObj.optString("email_confirmed_at").isNotBlank() ||
-            userObj.optString("confirmed_at").isNotBlank()
 
         return User(
             id = uid,
@@ -149,7 +149,7 @@ class SupabaseClient(
             avatarUrl = avatar,
             role = effectiveRole,
             authToken = authToken,
-            isVerified = isOwner || emailConfirmed
+            isVerified = isOwner
         )
     }
 
@@ -176,19 +176,35 @@ class SupabaseClient(
         )
     }
 
-    suspend fun testConnection(): Result<String> = withContext(Dispatchers.IO) {
-        val cfg = requireConfigured()
-        if (cfg.isFailure) return@withContext Result.failure(cfg.exceptionOrNull()!!)
-        try {
-            val url = "${baseUrl()}/auth/v1/settings"
-            val request = Request.Builder()
-                .url(url)
-                .addHeader("apikey", anonKey())
-                .addHeader("Authorization", "Bearer ${anonKey()}")
-                .get()
-                .build()
+    suspend fun testConnection(
+        overrideUrl: String? = null,
+        overrideAnonKey: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val targetUrl = if (overrideUrl != null) SupabaseConfig.sanitizeUrl(overrideUrl) else baseUrl()
+        val targetKey = if (overrideAnonKey != null) SupabaseConfig.sanitizeKey(overrideAnonKey) else anonKey()
 
-            client.newCall(request).execute().use { response ->
+        if (targetUrl.isBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException("Enter a valid Supabase project URL (for example ${SupabaseConfig.DEFAULT_SUPABASE_URL}).")
+            )
+        }
+        if (!SupabaseConfig.isValidSupabaseApiKey(targetKey)) {
+            return@withContext Result.failure(
+                IllegalStateException("Enter your genuine Supabase Anon (eyJ...) or Publishable (sb_publishable_...) key from Project Settings -> API Keys.")
+            )
+        }
+        try {
+            val base = targetUrl.trimEnd('/')
+            val url = "$base/auth/v1/settings"
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .addHeader("apikey", targetKey)
+                .get()
+            if (SupabaseConfig.isValidSupabaseJwt(targetKey)) {
+                reqBuilder.addHeader("Authorization", "Bearer $targetKey")
+            }
+
+            client.newCall(reqBuilder.build()).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (response.isSuccessful) {
                     val settings = runCatching { JSONObject(body) }.getOrNull()
@@ -196,9 +212,32 @@ class SupabaseClient(
                     val googleEnabled = ext?.optBoolean("google", false) == true
                     val emailEnabled = ext?.optBoolean("email", true) != false
                     val disableSignup = settings?.optBoolean("disable_signup", false) == true
-                    val host = baseUrl().substringAfter("https://").substringBefore(".supabase")
+                    val host = targetUrl.substringAfter("https://").substringBefore(".supabase")
+
+                    // Probe public songs table to verify schema SQL has been applied
+                    val schemaStatus = runCatching {
+                        val dbReq = Request.Builder()
+                            .url("$base/rest/v1/songs?select=id&limit=1")
+                            .addHeader("apikey", targetKey)
+                            .apply {
+                                if (SupabaseConfig.isValidSupabaseJwt(targetKey)) {
+                                    addHeader("Authorization", "Bearer $targetKey")
+                                }
+                            }
+                            .get()
+                            .build()
+                        client.newCall(dbReq).execute().use { dbResp ->
+                            when {
+                                dbResp.isSuccessful -> "DB=READY"
+                                dbResp.code == 404 || dbResp.body?.string()?.contains("Could not find the table", ignoreCase = true) == true ->
+                                    "DB=Run MASTER_BACKEND_SETUP.sql"
+                                else -> "DB=HTTP ${dbResp.code}"
+                            }
+                        }
+                    }.getOrDefault("DB=Checked")
+
                     Result.success(
-                        "Success: Connected to $host (Email Auth=${if (emailEnabled) "ON" else "OFF"}, Google OAuth=${if (googleEnabled) "ON" else "OFF"}, Signups=${if (disableSignup) "DISABLED" else "OPEN"})"
+                        "Success: Connected to $host ($schemaStatus, Email Auth=${if (emailEnabled) "ON" else "OFF"}, Google OAuth=${if (googleEnabled) "ON" else "OFF"}, Signups=${if (disableSignup) "DISABLED" else "OPEN"})"
                     )
                 } else {
                     Result.failure(Exception(parseSupabaseError(body, response.code, "Supabase HTTP error")))
@@ -223,6 +262,10 @@ class SupabaseClient(
         if (cfg.isFailure) return@withContext Result.failure(cfg.exceptionOrNull()!!)
 
         val cleanEmail = email.lowercase().trim()
+        val cleanName = fullName.trim()
+        val cleanUsername = cleanEmail.substringBefore("@")
+            .replace(Regex("[^a-zA-Z0-9._-]"), "")
+            .ifBlank { "zestuser" }
         val requestedRole = if (role == UserRole.ARTIST) "artist" else "listener"
         try {
             val url = "${baseUrl()}/auth/v1/signup"
@@ -230,8 +273,8 @@ class SupabaseClient(
                 put("email", cleanEmail)
                 put("password", password)
                 put("data", JSONObject().apply {
-                    put("full_name", fullName.trim())
-                    put("username", cleanEmail.substringBefore("@"))
+                    put("full_name", cleanName)
+                    put("username", cleanUsername)
                     put("role", requestedRole)
                 })
             }
@@ -245,9 +288,16 @@ class SupabaseClient(
             client.newCall(request).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(
-                        Exception(parseSupabaseError(body, resp.code, "Registration or OTP email dispatch failed"))
-                    )
+                    val rawErr = parseSupabaseError(body, resp.code, "Registration or OTP email dispatch failed")
+                    val friendlyErr = when {
+                        rawErr.contains("Database error saving new user", ignoreCase = true) ->
+                            "Database trigger error creating account. Run supabase/schema/MASTER_BACKEND_SETUP.sql in Supabase SQL Editor and retry."
+                        rawErr.contains("already registered", ignoreCase = true) ||
+                            rawErr.contains("user_already_exists", ignoreCase = true) ->
+                            "An account with '$cleanEmail' already exists. Sign in instead or verify your email."
+                        else -> rawErr
+                    }
+                    return@withContext Result.failure(Exception(friendlyErr))
                 }
 
                 val obj = JSONObject(body)
@@ -573,7 +623,11 @@ class SupabaseClient(
             client.newCall(request).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(Exception(parseSupabaseError(body, resp.code, "Session expired")))
+                    val msg = parseSupabaseError(body, resp.code, "Session expired")
+                    if (resp.code == 401 || resp.code == 403) {
+                        return@withContext Result.failure(SupabaseUnauthorizedException(msg))
+                    }
+                    return@withContext Result.failure(Exception(msg))
                 }
                 val userObj = JSONObject(body)
                 Result.success(extractUserFromJson(userObj, accessToken))
@@ -608,7 +662,14 @@ class SupabaseClient(
             client.newCall(request).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(Exception(parseSupabaseError(body, resp.code, "Session refresh failed")))
+                    val msg = parseSupabaseError(body, resp.code, "Session refresh failed")
+                    val lower = body.lowercase()
+                    if (resp.code == 400 || resp.code == 401 || resp.code == 403 ||
+                        lower.contains("invalid_grant") || lower.contains("invalid refresh token")
+                    ) {
+                        return@withContext Result.failure(SupabaseUnauthorizedException(msg))
+                    }
+                    return@withContext Result.failure(Exception(msg))
                 }
                 val session = parseSessionResponse(body, "email")
                     ?: return@withContext Result.failure(Exception("Refresh response missing access_token."))
@@ -808,10 +869,10 @@ class SupabaseClient(
                     put("top_city", "Blantyre")
                 }
                 val insertArtistReq = Request.Builder()
-                    .url("${baseUrl()}/rest/v1/artists")
+                    .url("${baseUrl()}/rest/v1/artists?on_conflict=id")
                     .addHeader("apikey", anonKey())
                     .addHeader("Authorization", "Bearer $token")
-                    .addHeader("Prefer", "resolution=ignore-duplicates")
+                    .addHeader("Prefer", "resolution=merge-duplicates")
                     .addHeader("Content-Type", "application/json")
                     .post(artistJson.toString().toRequestBody(jsonMediaType))
                     .build()
@@ -881,14 +942,26 @@ class SupabaseClient(
     }
 
     internal fun userBearer(authToken: String?): String {
-        return authToken?.takeIf { it.isNotBlank() && !it.startsWith("local_") && !it.startsWith("google_oauth_token_") }
-            ?: anonKey()
+        val sessionToken = authToken?.takeIf {
+            it.isNotBlank() && !it.startsWith("local_") && !it.startsWith("google_oauth_token_")
+        }
+        if (sessionToken != null) return sessionToken
+        val key = anonKey()
+        return if (SupabaseConfig.isValidSupabaseJwt(key)) key else ""
+    }
+
+    internal fun Request.Builder.withSupabaseHeaders(authToken: String? = null): Request.Builder {
+        addHeader("apikey", anonKey())
+        val bearer = userBearer(authToken)
+        if (bearer.isNotBlank()) {
+            addHeader("Authorization", "Bearer $bearer")
+        }
+        return this
     }
 
     suspend fun syncFollow(artistId: String, userId: String, isFollowing: Boolean, authToken: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isConfiguredProvider()) return@withContext Result.success(Unit)
         try {
-            val bearer = userBearer(authToken)
             if (isFollowing) {
                 val deterministicId = java.util.UUID.nameUUIDFromBytes("follow_${artistId}_$userId".toByteArray()).toString()
                 val url = "${baseUrl()}/rest/v1/artist_follows?on_conflict=user_id,artist_id"
@@ -899,8 +972,7 @@ class SupabaseClient(
                 }
                 val request = Request.Builder()
                     .url(url)
-                    .addHeader("apikey", anonKey())
-                    .addHeader("Authorization", "Bearer $bearer")
+                    .withSupabaseHeaders(authToken)
                     .addHeader("Prefer", "resolution=merge-duplicates")
                     .addHeader("Content-Type", "application/json")
                     .post(json.toString().toRequestBody(jsonMediaType))
@@ -915,8 +987,7 @@ class SupabaseClient(
                 val url = "${baseUrl()}/rest/v1/artist_follows?artist_id=eq.$artistId&user_id=eq.$userId"
                 val request = Request.Builder()
                     .url(url)
-                    .addHeader("apikey", anonKey())
-                    .addHeader("Authorization", "Bearer $bearer")
+                    .withSupabaseHeaders(authToken)
                     .delete()
                     .build()
                 client.newCall(request).execute().use { resp ->
@@ -935,7 +1006,6 @@ class SupabaseClient(
     suspend fun syncSongLike(songId: String, userId: String, isLiked: Boolean, authToken: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isConfiguredProvider()) return@withContext Result.success(Unit)
         try {
-            val bearer = userBearer(authToken)
             if (isLiked) {
                 val url = "${baseUrl()}/rest/v1/liked_songs"
                 val json = JSONObject().apply {
@@ -944,8 +1014,7 @@ class SupabaseClient(
                 }
                 val request = Request.Builder()
                     .url(url)
-                    .addHeader("apikey", anonKey())
-                    .addHeader("Authorization", "Bearer $bearer")
+                    .withSupabaseHeaders(authToken)
                     .addHeader("Prefer", "resolution=merge-duplicates")
                     .addHeader("Content-Type", "application/json")
                     .post(json.toString().toRequestBody(jsonMediaType))
@@ -960,8 +1029,7 @@ class SupabaseClient(
                 val url = "${baseUrl()}/rest/v1/liked_songs?song_id=eq.$songId&user_id=eq.$userId"
                 val request = Request.Builder()
                     .url(url)
-                    .addHeader("apikey", anonKey())
-                    .addHeader("Authorization", "Bearer $bearer")
+                    .withSupabaseHeaders(authToken)
                     .delete()
                     .build()
                 client.newCall(request).execute().use { resp ->
@@ -980,7 +1048,6 @@ class SupabaseClient(
     suspend fun syncComment(id: String, songId: String, userId: String, userName: String, text: String, authToken: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isConfiguredProvider()) return@withContext Result.success(Unit)
         try {
-            val bearer = userBearer(authToken)
             val url = "${baseUrl()}/rest/v1/song_comments"
             val json = JSONObject().apply {
                 put("id", id)
@@ -991,8 +1058,7 @@ class SupabaseClient(
             }
             val request = Request.Builder()
                 .url(url)
-                .addHeader("apikey", anonKey())
-                .addHeader("Authorization", "Bearer $bearer")
+                .withSupabaseHeaders(authToken)
                 .addHeader("Prefer", "resolution=merge-duplicates")
                 .addHeader("Content-Type", "application/json")
                 .post(json.toString().toRequestBody(jsonMediaType))
@@ -1012,7 +1078,6 @@ class SupabaseClient(
     suspend fun syncPlaylist(id: String, userId: String, title: String, description: String, authToken: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
         if (!isConfiguredProvider()) return@withContext Result.success(Unit)
         try {
-            val bearer = userBearer(authToken)
             val url = "${baseUrl()}/rest/v1/user_playlists"
             val json = JSONObject().apply {
                 put("id", id)
@@ -1022,8 +1087,7 @@ class SupabaseClient(
             }
             val request = Request.Builder()
                 .url(url)
-                .addHeader("apikey", anonKey())
-                .addHeader("Authorization", "Bearer $bearer")
+                .withSupabaseHeaders(authToken)
                 .addHeader("Prefer", "resolution=merge-duplicates")
                 .addHeader("Content-Type", "application/json")
                 .post(json.toString().toRequestBody(jsonMediaType))

@@ -27,9 +27,10 @@ import androidx.room.RoomDatabase
         PlaylistSongEntity::class,
         UserListeningHistoryEntity::class,
         UploadJobEntity::class,
-        UserNotificationEntity::class
+        UserNotificationEntity::class,
+        NewsArticleEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class ZestDatabase : RoomDatabase() {
@@ -50,6 +51,7 @@ abstract class ZestDatabase : RoomDatabase() {
     abstract fun listeningHistoryDao(): ListeningHistoryDao
     abstract fun uploadJobDao(): UploadJobDao
     abstract fun userNotificationDao(): UserNotificationDao
+    abstract fun newsArticleDao(): NewsArticleDao
 
     companion object {
         @Volatile

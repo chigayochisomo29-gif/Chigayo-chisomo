@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zest Media Malawi — Stream Malawian Music &amp; Creator Portal</title>
+  <meta name="description" content="Official Zest Media Malawi web player and creator portal. Stream Malawian hits, verify your artist account, and manage PayChangu Airtel Money &amp; TNM Mpamba withdrawals." />
+  <link rel="icon" type="image/png" href="./assets/zest-media-logo.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#discover" class="brand" data-nav="discover">
+          <img src="./assets/zest-media-logo.png" alt="Zest Media Malawi Logo" />
+          <div>
+            <div class="brand-title">Zest Media</div>
+            <div class="brand-sub">Malawi</div>
+          </div>
+        </a>
+
+        <nav class="nav-tabs" aria-label="Primary Navigation">
+          <button type="button" class="nav-btn active" data-view="discover">Discover</button>
+          <button type="button" class="nav-btn" data-view="charts">Charts</button>
+          <button type="button" class="nav-btn" data-view="news">News</button>
+          <button type="button" class="nav-btn" data-view="wallet">Account &amp; Payouts</button>
+        </nav>
+
+        <div class="topbar-actions">
+          <a id="apkDownloadBtn" class="btn btn-outline btn-sm" href="./ZestMedia-Malawi.apk" download>
+            Download Android APK
+          </a>
+          <button type="button" id="openSetupBtn" class="btn btn-outline btn-sm">Backend Config</button>
+          <button type="button" id="openAuthBtn" class="btn btn-primary btn-sm">Sign In / Sign Up</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div id="globalBanner" class="alert alert-info hidden" role="status"></div>
+
+      <!-- VIEW: DISCOVER -->
+      <section id="view-discover">
+        <div class="hero">
+          <div>
+            <span class="hero-badge">Malawi's Streaming &amp; Creator Network</span>
+            <h1>Stream. Discover. Vibe.</h1>
+            <p>
+              Listen to approved Malawian artists, follow your favourite creators, and manage royalties
+              or platform revenue withdrawals directly to Airtel Money and TNM Mpamba via PayChangu.
+            </p>
+            <div class="hero-actions">
+              <button type="button" id="heroPlayAllBtn" class="btn btn-primary">Play Latest Hits</button>
+              <button type="button" id="heroCreateAccountBtn" class="btn btn-outline">Create Account</button>
+              <a class="btn btn-outline" href="./ZestMedia-Malawi.apk" download>Get Android App v2.6</a>
+            </div>
+          </div>
+          <div class="hero-stats">
+            <div class="stat-tile">
+              <div class="stat-label">Published Tracks</div>
+              <div class="stat-value" id="statSongsCount">--</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">Verified Artists</div>
+              <div class="stat-value" id="statArtistsCount">--</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">Backend Status</div>
+              <div class="stat-value" id="statBackendStatus">Ready</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">PayChangu Gateways</div>
+              <div class="stat-value">Airtel &amp; TNM</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-bar">
+          <div class="search-box">
+            <input
+              type="search"
+              id="searchInput"
+              class="input"
+              placeholder="Search tracks, Malawian artists, or genres..."
+              aria-label="Search music catalog"
+            />
+          </div>
+          <div id="genreChips" class="chips-row"></div>
+          <button type="button" id="refreshCatalogBtn" class="btn btn-outline btn-sm">Refresh Catalog</button>
+        </div>
+
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Featured Catalog</h2>
+            <p class="section-sub">Live approved releases from Supabase</p>
+          </div>
+        </div>
+        <div id="songsGrid" class="songs-grid"></div>
+      </section>
+
+      <!-- VIEW: CHARTS -->
+      <section id="view-charts" class="hidden">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Malawi Top Charts</h2>
+            <p class="section-sub">Ranked by verified Supabase stream counts</p>
+          </div>
+          <button type="button" id="refreshChartsBtn" class="btn btn-outline btn-sm">Refresh Charts</button>
+        </div>
+        <div id="chartsList" class="list-stack"></div>
+      </section>
+
+      <!-- VIEW: NEWS -->
+      <section id="view-news" class="hidden">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Zest Editorial &amp; Malawi Music News</h2>
+            <p class="section-sub">Latest festivals, releases, and creator announcements</p>
+          </div>
+        </div>
+        <div id="newsGrid" class="two-col"></div>
+      </section>
+
+      <!-- VIEW: ACCOUNT & PAYOUTS -->
+      <section id="view-wallet" class="hidden">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Account &amp; PayChangu Portal</h2>
+            <p class="section-sub">Manage your account, PayChangu verification, and mobile money withdrawals</p>
+          </div>
+        </div>
+
+        <div id="walletSignedOutCard" class="card">
+          <h3 style="margin-bottom: 8px;">Sign In to Access Your Account &amp; PayChangu Wallet</h3>
+          <p class="section-sub" style="margin-bottom: 14px;">
+            Listeners can upgrade to VIP Ad-Free Pass. Artists can check royalties &amp; Blue Badge status.
+            The Master Administrator can check PayChangu status and withdraw platform revenue to Airtel Money or TNM Mpamba.
+          </p>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <button type="button" id="walletOpenAuthBtn" class="btn btn-primary">Sign In / Create Account</button>
+          </div>
+        </div>
+
+        <div id="walletSignedInArea" class="hidden">
+          <div class="two-col" style="margin-bottom: 18px;">
+            <div class="card">
+              <div style="display: flex; justify-content: space-between; align-items: start; gap: 12px;">
+                <div>
+                  <div class="stat-label">Signed-In Account</div>
+                  <h3 id="profileName" style="margin-top: 4px; font-size: 18px;">--</h3>
+                  <p id="profileEmail" class="section-sub">--</p>
+                </div>
+                <span id="profileRoleBadge" class="badge badge-blue">LISTENER</span>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px;">
+                <button type="button" id="buyVipBtn" class="btn btn-outline btn-sm">PayChangu VIP Pass (MK 2,500)</button>
+                <button type="button" id="buyBadgeBtn" class="btn btn-outline btn-sm">Blue Verification Badge (MK 3,000)</button>
+                <button type="button" id="signOutBtn" class="btn btn-danger btn-sm">Sign Out</button>
+              </div>
+            </div>
+
+            <div class="card" id="adminWalletCard">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                <div>
+                  <div class="stat-label">Platform Revenue Wallet (MWK)</div>
+                  <div class="stat-value" id="adminAvailableBalance" style="font-size: 26px; color: var(--zest-emerald);">MK 0.00</div>
+                  <p class="section-sub" id="adminWalletBreakdown">Pending: MK 0.00 | Withdrawn: MK 0.00</p>
+                </div>
+                <button type="button" id="checkGatewayBtn" class="btn btn-outline btn-sm">Check PayChangu</button>
+              </div>
+              <p id="gatewayStatusText" class="section-sub" style="margin-top: 10px;">Gateway check pending.</p>
+            </div>
+          </div>
+
+          <div id="adminPayoutSection" class="two-col hidden">
+            <div class="card">
+              <h3 style="margin-bottom: 6px;">Withdraw Platform Revenue via PayChangu</h3>
+              <p class="section-sub" style="margin-bottom: 14px;">
+                Disburses directly through your Supabase Edge Function <code>payout-processor</code> using your server-side PayChangu secret key.
+              </p>
+              <div id="payoutAlert" class="alert hidden"></div>
+              <form id="platformPayoutForm">
+                <div class="form-group">
+                  <span class="form-label">Select Mobile Money Provider</span>
+                  <div class="provider-grid">
+                    <button type="button" id="provAirtelBtn" class="provider-btn active-airtel">Airtel Money (099/098)</button>
+                    <button type="button" id="provTnmBtn" class="provider-btn">TNM Mpamba (088/031)</button>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="payoutPhoneInput">Recipient Mobile Number</label>
+                  <input id="payoutPhoneInput" class="input" type="tel" placeholder="099XXXXXXX or 088XXXXXXX" required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="payoutNameInput">Recipient Account Holder Name</label>
+                  <input id="payoutNameInput" class="input" type="text" value="Chisomo Chigayo" required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="payoutAmountInput">Amount (MWK, minimum 500)</label>
+                  <input id="payoutAmountInput" class="input" type="number" min="500" step="100" value="5000" required />
+                </div>
+                <button type="submit" id="payoutSubmitBtn" class="btn btn-emerald" style="width: 100%;">
+                  Send Money via PayChangu
+                </button>
+              </form>
+            </div>
+
+            <div class="card">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <div>
+                  <h3>Recent PayChangu Withdrawals</h3>
+                  <p class="section-sub">Live records from Supabase withdrawal_transactions</p>
+                </div>
+                <button type="button" id="refreshWithdrawalsBtn" class="btn btn-outline btn-sm">Refresh</button>
+              </div>
+              <div id="withdrawalsList" class="list-stack"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- AUTH MODAL (SIGN IN, CREATE ACCOUNT, VERIFY EMAIL OTP) -->
+  <div id="authModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="authModalTitle">Welcome to Zest Media Malawi</h3>
+        <button type="button" id="closeAuthModalBtn" class="btn btn-outline btn-sm">Close</button>
+      </div>
+
+      <div id="authAlert" class="alert hidden"></div>
+
+      <div class="nav-tabs" style="margin-bottom: 14px;">
+        <button type="button" id="tabSignInBtn" class="nav-btn active">Sign In</button>
+        <button type="button" id="tabSignUpBtn" class="nav-btn">Create Account</button>
+      </div>
+
+      <!-- SIGN IN FORM -->
+      <form id="signInForm">
+        <div class="form-group">
+          <label class="form-label" for="signInEmail">Email Address</label>
+          <input id="signInEmail" class="input" type="email" autocomplete="email" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="signInPassword">Password</label>
+          <input id="signInPassword" class="input" type="password" autocomplete="current-password" required />
+        </div>
+        <button type="submit" id="signInSubmitBtn" class="btn btn-primary" style="width: 100%; margin-bottom: 10px;">
+          Sign In
+        </button>
+        <button type="button" id="googleOAuthSignInBtn" class="btn btn-outline" style="width: 100%;">
+          Continue with Google
+        </button>
+      </form>
+
+      <!-- SIGN UP FORM -->
+      <form id="signUpForm" class="hidden">
+        <div class="form-group">
+          <label class="form-label" for="signUpName">Full Name or Artist Stage Name</label>
+          <input id="signUpName" class="input" type="text" placeholder="e.g. Chisomo Banda" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="signUpEmail">Email Address</label>
+          <input id="signUpEmail" class="input" type="email" autocomplete="email" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="signUpPassword">Password (min 6 characters)</label>
+          <input id="signUpPassword" class="input" type="password" minlength="6" autocomplete="new-password" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="signUpRole">Account Type</label>
+          <select id="signUpRole" class="select">
+            <option value="listener">Music Listener</option>
+            <option value="artist">Malawian Artist / Creator</option>
+          </select>
+        </div>
+        <button type="submit" id="signUpSubmitBtn" class="btn btn-primary" style="width: 100%; margin-bottom: 10px;">
+          Create Account &amp; Send Verification Code
+        </button>
+        <button type="button" id="googleOAuthSignUpBtn" class="btn btn-outline" style="width: 100%;">
+          Sign Up with Google
+        </button>
+      </form>
+
+      <!-- VERIFY EMAIL OTP FORM -->
+      <form id="verifyOtpForm" class="hidden">
+        <p class="section-sub" style="margin-bottom: 12px;">
+          Enter the verification code sent to <strong id="otpTargetEmail"></strong>.
+        </p>
+        <div class="form-group">
+          <label class="form-label" for="otpCodeInput">Verification Code</label>
+          <input id="otpCodeInput" class="input" type="text" inputmode="numeric" maxlength="8" placeholder="6-digit code" required />
+        </div>
+        <button type="submit" id="verifyOtpSubmitBtn" class="btn btn-primary" style="width: 100%; margin-bottom: 10px;">
+          Verify &amp; Activate Account
+        </button>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <button type="button" id="resendOtpBtn" class="btn btn-outline btn-sm">Resend OTP</button>
+          <button type="button" id="backToAuthBtn" class="btn btn-outline btn-sm">Change Email</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- BACKEND CONNECTION MODAL -->
+  <div id="setupModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="setupModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="setupModalTitle">Supabase Web Configuration</h3>
+        <button type="button" id="closeSetupModalBtn" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <p class="section-sub" style="margin-bottom: 12px;">
+        Enter your public Supabase Project URL and public Anon Key from Supabase Dashboard &rarr; Project Settings &rarr; API.
+        Never enter secret keys here; PayChangu secret keys stay exclusively in Supabase Edge Function Secrets.
+      </p>
+      <form id="setupForm">
+        <div class="form-group">
+          <label class="form-label" for="setupUrlInput">Supabase Project URL</label>
+          <input id="setupUrlInput" class="input" type="url" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="setupAnonKeyInput">Supabase Public Anon / Publishable Key</label>
+          <input id="setupAnonKeyInput" class="input" type="text" placeholder="eyJ... or sb_publishable_..." required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="setupPayChanguKeyInput">PayChangu Public Key (optional)</label>
+          <input id="setupPayChanguKeyInput" class="input" type="text" placeholder="pub-test-... or pub-live-..." />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%;">Save Connection</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- STICKY AUDIO PLAYER -->
+  <div id="playerBar" class="player-bar hidden">
+    <div class="player-inner">
+      <div class="player-track">
+        <img id="playerThumb" class="player-thumb" src="./assets/zest-media-logo.png" alt="Now playing artwork" />
+        <div style="min-width: 0;">
+          <div id="playerTitle" style="font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Select a track</div>
+          <div id="playerArtist" class="section-sub">Zest Media Malawi</div>
+        </div>
+      </div>
+
+      <div class="player-progress">
+        <span id="playerCurrentTime">0:00</span>
+        <input id="playerSeek" type="range" min="0" max="100" value="0" aria-label="Playback progress" />
+        <span id="playerDuration">0:00</span>
+      </div>
+
+      <div class="player-controls">
+        <button type="button" id="playerPrevBtn" class="btn btn-outline btn-sm">Prev</button>
+        <button type="button" id="playerToggleBtn" class="btn btn-primary btn-sm">Play</button>
+        <button type="button" id="playerNextBtn" class="btn btn-outline btn-sm">Next</button>
+      </div>
+    </div>
+    <audio id="audioElement" preload="metadata"></audio>
+  </div>
+
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

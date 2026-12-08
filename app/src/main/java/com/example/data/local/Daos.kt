@@ -78,6 +78,12 @@ interface SongDao {
     @Query("SELECT * FROM cached_songs WHERE (approved = 1 AND publicationStatus = 'PUBLISHED') AND (title LIKE '%' || :query || '%' OR artistName LIKE '%' || :query || '%' OR genre LIKE '%' || :query || '%')")
     fun searchSongs(query: String): Flow<List<SongEntity>>
 
+    @Query("SELECT COUNT(*) FROM cached_songs WHERE approved = 1 AND publicationStatus = 'PUBLISHED'")
+    fun getCachedApprovedSongsCount(): Flow<Int>
+
+    @Query("SELECT MAX(cachedAt) FROM cached_songs")
+    fun getLastCachedTimestamp(): Flow<Long?>
+
     @Query("DELETE FROM cached_songs WHERE id = :songId")
     suspend fun deleteSongById(songId: String)
 }
@@ -416,6 +422,29 @@ interface ListeningHistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun recordPlay(entry: UserListeningHistoryEntity)
 
+    @Query("SELECT * FROM user_listening_history WHERE id = :id LIMIT 1")
+    suspend fun getHistoryById(id: String): UserListeningHistoryEntity?
+
+    @Query("""
+        SELECT * FROM user_listening_history
+        WHERE userId = :userId
+        ORDER BY playedAt DESC
+        LIMIT 30
+    """)
+    fun getHistoryEntries(userId: String): Flow<List<UserListeningHistoryEntity>>
+
+    @Query("SELECT * FROM user_listening_history WHERE pendingRemoteSyncCount > 0 ORDER BY playedAt ASC")
+    suspend fun getPendingSyncEntries(): List<UserListeningHistoryEntity>
+
+    @Query("UPDATE user_listening_history SET pendingRemoteSyncCount = 0, lastSyncedAt = :syncedAt WHERE id = :id")
+    suspend fun markEntrySynced(id: String, syncedAt: Long)
+
+    @Query("DELETE FROM user_listening_history WHERE userId = :userId")
+    suspend fun clearHistoryForUser(userId: String)
+
+    @Query("DELETE FROM user_listening_history WHERE id = :id")
+    suspend fun deleteHistoryEntry(id: String)
+
     @Query("""
         SELECT s.* FROM cached_songs s
         INNER JOIN user_listening_history h ON s.id = h.songId
@@ -448,6 +477,9 @@ interface UploadJobDao {
 
     @Query("DELETE FROM upload_jobs WHERE id = :jobId")
     suspend fun deleteJob(jobId: String)
+
+    @Query("DELETE FROM upload_jobs WHERE songId = :songId")
+    suspend fun deleteJobsForSong(songId: String)
 }
 
 @Dao
@@ -466,5 +498,20 @@ interface UserNotificationDao {
 
     @Query("DELETE FROM user_notifications WHERE userId = :userId")
     suspend fun clearForUser(userId: String)
+}
+
+@Dao
+interface NewsArticleDao {
+    @Query("SELECT * FROM cached_news_articles ORDER BY cachedAt DESC")
+    fun getAllArticles(): Flow<List<NewsArticleEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertArticles(articles: List<NewsArticleEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertArticle(article: NewsArticleEntity)
+
+    @Query("DELETE FROM cached_news_articles WHERE id = :id")
+    suspend fun deleteArticleById(id: String)
 }
 

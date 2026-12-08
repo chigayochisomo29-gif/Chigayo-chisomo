@@ -3,9 +3,11 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -38,6 +40,8 @@ fun LibraryScreen(
     val likedSongs by viewModel.likedSongs.collectAsState()
     val offlineDownloads by viewModel.offlineDownloads.collectAsState()
     val userPlaylists by viewModel.userPlaylists.collectAsState()
+    val playHistoryItems by viewModel.playHistoryItems.collectAsState()
+    val isOnline by viewModel.isOnline.collectAsState()
     val currentSong by viewModel.currentSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -49,7 +53,8 @@ fun LibraryScreen(
     val tabs = listOf(
         "Liked (${likedSongs.size})",
         "Offline (${offlineDownloads.size})",
-        "Playlists (${userPlaylists.size})"
+        "Playlists (${userPlaylists.size})",
+        "History (${playHistoryItems.size})"
     )
 
     if (showCreatePlaylistDialog) {
@@ -228,6 +233,7 @@ fun LibraryScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -237,14 +243,17 @@ fun LibraryScreen(
                         color = if (selected) ZestBluePrimary else ZestCharcoalElevated,
                         shape = RoundedCornerShape(50),
                         border = if (selected) null else BorderStroke(0.8.dp, ZestBorderSubtle),
-                        modifier = Modifier.clickable { selectedTab = idx }
+                        modifier = Modifier
+                            .testTag("library_tab_$idx")
+                            .clickable { selectedTab = idx }
                     ) {
                         Text(
                             text = label,
                             color = if (selected) ZestWhite else ZestTextSecondary,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            maxLines = 1
                         )
                     }
                 }
@@ -566,7 +575,151 @@ fun LibraryScreen(
                     }
                 }
             }
+
+            3 -> {
+                val pendingSyncCount = playHistoryItems.count { it.isPendingSync }
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Recently Played",
+                                color = primaryTextColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                text = when {
+                                    pendingSyncCount > 0 -> "Room cache active • $pendingSyncCount track(s) queued to sync when online"
+                                    !isOnline -> "Offline mode • Loaded from Room database"
+                                    else -> "Cached locally in Room for offline access"
+                                },
+                                color = if (pendingSyncCount > 0 || !isOnline) ZestCyan else secondaryTextColor,
+                                fontSize = 11.sp
+                            )
+                        }
+                        if (playHistoryItems.isNotEmpty()) {
+                            TextButton(onClick = { viewModel.clearPlayHistory() }) {
+                                Text("Clear", color = ZestBluePrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+
+                if (playHistoryItems.isEmpty()) {
+                    item {
+                        LibraryEmptyState(
+                            icon = Icons.Default.History,
+                            title = "No play history yet",
+                            subtitle = "Tracks you listen to are automatically cached in Room so your history stays available offline."
+                        )
+                    }
+                } else {
+                    val historyQueue = playHistoryItems.map { it.song }
+                    items(playHistoryItems, key = { it.id }) { entry ->
+                        val song = entry.song
+                        val isCurrent = currentSong?.id == song.id
+                        Surface(
+                            color = if (isCurrent) ZestBluePrimary.copy(alpha = 0.14f) else ZestCharcoalCard,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.8.dp, if (isCurrent) ZestBluePrimary.copy(alpha = 0.45f) else ZestBorderSubtle),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("history_item_${song.id}")
+                                .clickable { viewModel.playSong(song, historyQueue) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    CoverArtwork(
+                                        title = song.title,
+                                        coverUrl = song.coverUrl,
+                                        size = 48.dp,
+                                        cornerRadius = 8.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = song.title,
+                                            color = if (isCurrent) ZestCyan else ZestWhite,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${song.artistName} • Played ${entry.playCount}x • ${formatRelativeHistoryTime(entry.playedAt)}",
+                                            color = ZestTextSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (entry.isPendingSync) {
+                                        Icon(
+                                            imageVector = Icons.Default.CloudQueue,
+                                            contentDescription = "Queued offline play awaiting sync",
+                                            tint = ZestCyan,
+                                            modifier = Modifier
+                                                .padding(end = 6.dp)
+                                                .size(16.dp)
+                                        )
+                                    }
+                                    if (song.isOfflineDownloaded) {
+                                        Icon(
+                                            imageVector = Icons.Default.DownloadDone,
+                                            contentDescription = "Available offline",
+                                            tint = ZestGreen,
+                                            modifier = Modifier
+                                                .padding(end = 4.dp)
+                                                .size(17.dp)
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        if (isCurrent) viewModel.togglePlayPause() else viewModel.playSong(song, historyQueue)
+                                    }) {
+                                        Icon(
+                                            imageVector = if (isCurrent && isPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
+                                            contentDescription = "Play from history",
+                                            tint = ZestBluePrimary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+private fun formatRelativeHistoryTime(timestampMs: Long): String {
+    val diffSec = ((System.currentTimeMillis() - timestampMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> "Just now"
+        diffSec < 3600L -> "${diffSec / 60L}m ago"
+        diffSec < 86400L -> "${diffSec / 3600L}h ago"
+        else -> "${diffSec / 86400L}d ago"
     }
 }
 

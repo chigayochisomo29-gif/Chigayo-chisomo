@@ -7,6 +7,7 @@ import com.example.data.model.ArtistPrivacySettings
 import com.example.data.model.ListenerSettings
 import com.example.data.model.User
 import com.example.data.model.UserRole
+import com.example.data.paychangu.PayChanguConfig
 import com.example.data.supabase.SupabaseAuthSession
 import com.example.data.supabase.SupabaseConfig
 
@@ -15,6 +16,10 @@ class SessionManager(private val context: Context) {
 
     fun setSupabaseConfig(url: String, anonKey: String, googleWebClientId: String? = null) {
         SupabaseConfig.saveConfig(context, url, anonKey, googleWebClientId)
+    }
+
+    fun setPayChanguPublicKey(publicKey: String): Result<String> {
+        return PayChanguConfig.savePublicKey(context, publicKey)
     }
 
     companion object {
@@ -262,6 +267,14 @@ class SessionManager(private val context: Context) {
         return prefs.getBoolean("data_saver_enabled", false)
     }
 
+    var isAccountSettingsPendingSync: Boolean
+        get() = prefs.getBoolean("account_settings_pending_sync", false)
+        set(value) = prefs.edit().putBoolean("account_settings_pending_sync", value).apply()
+
+    var isPlatformSettingsPendingSync: Boolean
+        get() = prefs.getBoolean("platform_settings_pending_sync", false)
+        set(value) = prefs.edit().putBoolean("platform_settings_pending_sync", value).apply()
+
     fun updateUserCredentialsProfile(user: User) {
         // Profile updates persist via saveUserSession and Supabase profiles table
         saveUserSession(user)
@@ -293,6 +306,17 @@ class SessionManager(private val context: Context) {
             role to remSec
         } catch (_: Exception) {
             UserRole.LISTENER to DEFAULT_OTP_EXPIRY_SECONDS
+        }
+    }
+
+    fun getPendingOtpFullName(email: String): String? {
+        val cleanEmail = email.lowercase().trim()
+        val raw = prefs.getString("otp_meta_$cleanEmail", null) ?: return null
+        return try {
+            val json = org.json.JSONObject(raw)
+            json.optString("fullName").takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
         }
     }
 

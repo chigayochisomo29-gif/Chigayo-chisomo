@@ -246,7 +246,7 @@ class AudioPlayerManager(
                 }
             }
 
-            // 2. Try local file path (e.g. artist previewing own staged local file)
+            // 2. Try local file path (e.g. persistent uploaded track on device or staged local file)
             if (!configured && (song.audioUrl.startsWith("/") || song.audioUrl.startsWith("file://"))) {
                 val rawPath = song.audioUrl.removePrefix("file://")
                 val localFile = File(rawPath)
@@ -284,7 +284,22 @@ class AudioPlayerManager(
                 }
             }
 
-            // 4. Bundled catalog tracks (s_01..s_11 only — never mask broken uploads with s_01)
+            // 4. Fallback to persistent local uploaded copy if cloud streaming failed or is offline
+            if (!configured && !song.localFilePath.isNullOrBlank()) {
+                val localFile = File(song.localFilePath)
+                if (localFile.exists() && localFile.length() > 0L) {
+                    try {
+                        mp.setDataSource(localFile.absolutePath)
+                        _bufferPercent.value = 100
+                        configured = true
+                        sourceError = null
+                    } catch (e: Exception) {
+                        configured = false
+                    }
+                }
+            }
+
+            // 5. Bundled catalog tracks (s_01..s_11 only — never mask broken uploads with s_01)
             if (!configured && AudioStorageValidator.isBundledCatalogTrackId(song.id)) {
                 val assetTrackName = "tracks/${song.id}.wav"
                 var afd: AssetFileDescriptor? = null

@@ -13,6 +13,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +32,7 @@ import com.example.ui.theme.*
 import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FeedScreen(
     viewModel: ZestViewModel,
@@ -58,15 +62,35 @@ fun FeedScreen(
     }
 
     val isDarkTheme by viewModel.isDarkTheme.collectAsState()
+    val isFeedRefreshing by viewModel.isFeedRefreshing.collectAsState()
+    val pullToRefreshState = rememberPullToRefreshState()
     val bgColor = MaterialTheme.colorScheme.background
+    val cardColor = MaterialTheme.colorScheme.surfaceVariant
     val primaryTextColor = MaterialTheme.colorScheme.onBackground
     val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = isFeedRefreshing,
+        onRefresh = { viewModel.refreshMusicFeed() },
+        state = pullToRefreshState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                modifier = Modifier.align(Alignment.TopCenter),
+                isRefreshing = isFeedRefreshing,
+                state = pullToRefreshState,
+                containerColor = cardColor,
+                color = ZestBluePrimary
+            )
+        },
         modifier = modifier
             .fillMaxSize()
             .background(bgColor)
             .statusBarsPadding()
+            .testTag("feed_pull_to_refresh")
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
             .testTag("feed_screen"),
         contentPadding = PaddingValues(bottom = 140.dp)
     ) {
@@ -495,6 +519,7 @@ fun FeedScreen(
                 }
             }
         }
+    }
     }
 
     if (selectedArticleForReading != null) {

@@ -349,4 +349,20 @@ class AuthRepairTest {
         }
         assertFalse("Email template must not contain emojis", hasEmoji)
     }
+
+    @Test
+    fun testPendingOtpMetaPreservesFullNameAndRole() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sm = SessionManager(context)
+        val email = "NewArtist@ZestMedia.mw"
+
+        sm.storePendingOtpMeta(email, "Temwa Mwale", UserRole.ARTIST, ttlSeconds = 600L)
+        assertEquals("Temwa Mwale", sm.getPendingOtpFullName("newartist@zestmedia.mw"))
+        val (role, remaining) = sm.getPendingOtpMeta("newartist@zestmedia.mw")
+        assertEquals(UserRole.ARTIST, role)
+        assertTrue(remaining in 590L..600L)
+
+        sm.clearPendingOtpMeta(email)
+        assertNull(sm.getPendingOtpFullName(email))
+    }
 }

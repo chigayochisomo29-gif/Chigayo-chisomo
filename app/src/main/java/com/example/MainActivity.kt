@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
                     }
 
             val currentUser by viewModel.currentUser.collectAsState()
+            val isOnline by viewModel.isOnline.collectAsState()
             val isOwner = viewModel.isPlatformOwner(currentUser)
             val isArtist = currentUser != null && (currentUser?.isArtist == true || currentUser?.role == com.example.data.model.UserRole.ARTIST) && !isOwner
 
@@ -110,9 +111,9 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 val navColors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = ZestBluePrimary,
-                                    selectedTextColor = ZestWhite,
-                                    unselectedIconColor = ZestTextSecondary,
-                                    unselectedTextColor = ZestTextSecondary,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     indicatorColor = ZestBluePrimary.copy(alpha = 0.18f)
                                 )
                                 NavigationBarItem(
@@ -160,6 +161,38 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            AnimatedVisibility(visible = !isOnline) {
+                                Surface(
+                                    color = ZestBlueDeep.copy(alpha = 0.92f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("offline_mode_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CloudOff,
+                                            contentDescription = "Offline Mode",
+                                            tint = ZestCyan,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Offline mode - Using cached Room catalog & play history",
+                                            color = ZestWhite,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         // Main Screen Routing
                         when (val screen = currentScreen) {
                             is Screen.Home -> HomeScreen(viewModel = viewModel)
@@ -181,6 +214,8 @@ class MainActivity : ComponentActivity() {
                             is Screen.PlatformRevenue -> PlatformRevenueScreen(viewModel = viewModel)
                             is Screen.Wallet -> CreatorEarningsScreen(viewModel = viewModel)
                             else -> HomeScreen(viewModel = viewModel)
+                        }
+                            }
                         }
 
                         // Floating Toast Message

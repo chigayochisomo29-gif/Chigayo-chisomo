@@ -113,12 +113,12 @@ fun CreatorEarningsScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Creator Earnings & Payouts",
+                            text = "Creator Earnings & PayChangu",
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp
                         )
                         Text(
-                            text = "Room Financial Database • Airtel & TNM Mpamba",
+                            text = "PayChangu Withdrawal Section • Airtel & TNM Mpamba",
                             fontSize = 11.sp,
                             color = ZestCyan
                         )
@@ -141,11 +141,11 @@ fun CreatorEarningsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
                         shape = RoundedCornerShape(20.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.padding(end = 8.dp)
+                        modifier = Modifier.padding(end = 8.dp).testTag("creator_paychangu_withdraw_btn")
                     ) {
                         Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isOwner) "Disburse Payout" else "Withdraw", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(if (isOwner) "PayChangu Disburse" else "PayChangu Withdraw", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -1081,9 +1081,9 @@ fun DisbursementModalDialog(
         title = {
             Column {
                 Text(
-                    text = if (isOwner) "Disburse Payout to Creator" else "Withdraw to Mobile Money",
+                    text = if (isOwner) "PayChangu Disbursement to Creator" else "PayChangu Withdrawal (Airtel & Mpamba)",
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
+                    fontSize = 17.sp
                 )
                 Text(
                     text = "Target: ${artist?.artistName ?: "Artist"} • Available: MK %,.2f".format(availableBalance),

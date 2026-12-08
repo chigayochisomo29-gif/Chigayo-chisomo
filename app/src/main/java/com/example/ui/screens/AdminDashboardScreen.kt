@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -19,9 +20,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.*
+import com.example.data.paychangu.PayChanguConfig
 import com.example.data.supabase.SupabaseConfig
 import com.example.ui.components.CoverArtwork
 import com.example.ui.components.VerifiedBadge
@@ -918,17 +923,29 @@ private fun MonetizationAndSafeAdsTab(viewModel: ZestViewModel) {
 
 @Composable
 private fun SupabaseLiveTab(viewModel: ZestViewModel) {
+    val currentUser by viewModel.currentUser.collectAsState()
     var url by remember { mutableStateOf(SupabaseConfig.supabaseUrl) }
     var key by remember { mutableStateOf(SupabaseConfig.supabaseAnonKey) }
     var googleClientId by remember { mutableStateOf(SupabaseConfig.googleWebClientId) }
+    var payChanguPublicKey by remember { mutableStateOf(PayChanguConfig.publicKey) }
+    var showAnonKey by remember { mutableStateOf(false) }
+    var showPayChanguKey by remember { mutableStateOf(false) }
     var isTesting by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    var testSuccess by remember { mutableStateOf<Boolean?>(null) }
+
+    val hasJwtSession = currentUser?.authToken?.let {
+        it.count { c -> c == '.' } == 2 && it.length > 40 && !it.startsWith("local_")
+    } == true
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .padding(bottom = 80.dp)
+            .testTag("supabase_live_tab"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Card(
@@ -940,39 +957,105 @@ private fun SupabaseLiveTab(viewModel: ZestViewModel) {
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(if (SupabaseConfig.isConfigured) NeonEmerald else ZestAmber)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Supabase Realtime Live Infrastructure",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(if (SupabaseConfig.isConfigured) NeonEmerald else ZestAmber)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Supabase & PayChangu Live Config",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    TextButton(
+                        onClick = { url = SupabaseConfig.DEFAULT_SUPABASE_URL },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Reset URL", fontSize = 11.sp, color = ElectricCyan)
+                    }
+                }
+
+                // Live Infrastructure Status Badges
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = (if (SupabaseConfig.isConfigured) NeonEmerald else ZestAmber).copy(alpha = 0.16f),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (SupabaseConfig.isConfigured) "Supabase: Active" else "Supabase: Needs Anon Key",
+                            color = if (SupabaseConfig.isConfigured) NeonEmerald else ZestAmber,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = (if (PayChanguConfig.isPublicKeyConfigured) NeonEmerald else ZestAmber).copy(alpha = 0.16f),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (PayChanguConfig.isPublicKeyConfigured) "PayChangu: ${PayChanguConfig.environmentLabel}" else "PayChangu: Key Missing",
+                            color = if (PayChanguConfig.isPublicKeyConfigured) NeonEmerald else ZestAmber,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
                 }
 
                 Text(
-                    text = "Controls live authentication (Email OTP & Google OAuth), artist catalogues, and payments database for Zest Media.",
+                    text = if (hasJwtSession) {
+                        "Live Admin JWT active. Controls live Auth (Email OTP & Google), catalogs, live settings sync, and PayChangu withdrawals."
+                    } else {
+                        "Enter your live Supabase Anon (eyJ...) or Publishable (sb_publishable_...) key from Project Settings -> API Keys and PayChangu Public Key below, then tap Save & Sync Live."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 OutlinedTextField(
                     value = url,
-                    onValueChange = { url = it },
+                    onValueChange = { url = it; testResult = null },
                     label = { Text("Supabase URL") },
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = { Text(SupabaseConfig.DEFAULT_SUPABASE_URL) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("supabase_url_input")
                 )
 
                 OutlinedTextField(
                     value = key,
-                    onValueChange = { key = it },
-                    label = { Text("Supabase Anon Key") },
-                    modifier = Modifier.fillMaxWidth()
+                    onValueChange = { key = it; testResult = null },
+                    label = { Text("Supabase Anon / Publishable Key") },
+                    placeholder = { Text("eyJ... or sb_publishable_...") },
+                    singleLine = true,
+                    visualTransformation = if (showAnonKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showAnonKey = !showAnonKey }) {
+                            Icon(
+                                imageVector = if (showAnonKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showAnonKey) "Hide Anon Key" else "Show Anon Key"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("supabase_anon_key_input")
                 )
 
                 OutlinedTextField(
@@ -980,15 +1063,44 @@ private fun SupabaseLiveTab(viewModel: ZestViewModel) {
                     onValueChange = { googleClientId = it },
                     label = { Text("Google OAuth Web Client ID") },
                     placeholder = { Text("123456789-xxxx.apps.googleusercontent.com") },
-                    modifier = Modifier.fillMaxWidth()
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("google_client_id_input")
+                )
+
+                OutlinedTextField(
+                    value = payChanguPublicKey,
+                    onValueChange = { payChanguPublicKey = it; testResult = null },
+                    label = { Text("PayChangu Public Key (pub-test-... / pub-live-...)") },
+                    placeholder = { Text("pub-live-... or pub-test-...") },
+                    singleLine = true,
+                    visualTransformation = if (showPayChanguKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPayChanguKey = !showPayChanguKey }) {
+                            Icon(
+                                imageVector = if (showPayChanguKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showPayChanguKey) "Hide PayChangu Key" else "Show PayChangu Key"
+                            )
+                        }
+                    },
+                    supportingText = {
+                        Text("Public key only. Server secret stays protected in Supabase Edge Functions.", fontSize = 10.sp)
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("paychangu_public_key_input")
                 )
 
                 if (testResult != null) {
-                    Text(
-                        text = testResult!!,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (testResult!!.startsWith("Success")) NeonEmerald else MaterialTheme.colorScheme.error
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = (if (testSuccess == true) NeonEmerald else MaterialTheme.colorScheme.error).copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = testResult!!,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (testSuccess == true) NeonEmerald else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
 
                 Row(
@@ -996,32 +1108,65 @@ private fun SupabaseLiveTab(viewModel: ZestViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
+                        enabled = !isTesting && !isSaving,
                         onClick = {
                             isTesting = true
+                            testSuccess = null
                             testResult = "Checking live latency to Supabase..."
-                            scope.launch {
-                                val res = viewModel.repository.supabaseClient.testConnection()
+                            viewModel.testSupabaseLiveConnection(
+                                overrideUrl = url,
+                                overrideAnonKey = key
+                            ) { ok, msg ->
                                 isTesting = false
-                                testResult = if (res.isSuccess) {
-                                    res.getOrNull() ?: "Success: Realtime Supabase connection established."
-                                } else {
-                                    "Error: ${res.exceptionOrNull()?.message ?: "Supabase connection failed."}"
-                                }
+                                testSuccess = ok
+                                testResult = msg
                             }
                         },
-                        modifier = Modifier.weight(1f)
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("test_supabase_connection_btn")
                     ) {
-                        Text(if (isTesting) "Pinging..." else "Test Live Connection")
+                        Text(
+                            text = if (isTesting) "Pinging..." else "Test Connection",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
 
                     Button(
+                        enabled = !isTesting && !isSaving,
                         onClick = {
-                            viewModel.repository.sessionManager.setSupabaseConfig(url, key, googleClientId)
-                            viewModel.showToast("Supabase and OAuth parameters saved.")
+                            isSaving = true
+                            testSuccess = null
+                            testResult = "Saving & syncing live Supabase + PayChangu config..."
+                            viewModel.saveAndSyncLiveBackendConfig(
+                                url = url,
+                                anonKey = key,
+                                googleClientId = googleClientId,
+                                payChanguPublicKey = payChanguPublicKey
+                            ) { ok, msg ->
+                                isSaving = false
+                                testSuccess = ok
+                                testResult = msg
+                            }
                         },
-                        modifier = Modifier.weight(1f)
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("save_supabase_config_btn")
                     ) {
-                        Text("Save Config")
+                        Text(
+                            text = if (isSaving) "Syncing..." else "Save & Sync Live",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -2481,24 +2626,42 @@ private fun MobileMoneyPayoutsTab(viewModel: ZestViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Default.Payments, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(24.dp))
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
-                                Text("Malawi Mobile Money Payout Engine", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("PayChangu Mobile Money Payout Engine", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text("Automated Airtel Money & TNM Mpamba B2C Settlement", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { viewModel.navigateTo(Screen.PlatformRevenue) },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("admin_tab_paychangu_withdraw")
+                        ) {
+                            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Withdraw (PayChangu)", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
 
                         Button(
                             onClick = { viewModel.navigateTo(Screen.CreatorEarnings()) },
                             colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                         ) {
                             Icon(Icons.Default.QueryStats, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Creator Earnings Charts", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Creator Earnings", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 

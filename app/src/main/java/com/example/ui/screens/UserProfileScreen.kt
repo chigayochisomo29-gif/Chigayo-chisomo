@@ -442,16 +442,17 @@ private fun ArtistAccountPanel(
     }
 
     val followedIds by viewModel.followedArtistIds.collectAsState()
+    val currentArtistAllSongs by viewModel.currentArtistAllSongs.collectAsState()
 
     val myArtist = remember(user, artists) {
         artists.firstOrNull { it.id == user?.id || it.artistName.equals(user?.fullName, ignoreCase = true) }
     }
 
-    val mySongs = remember(myArtist, approvedSongs, user) {
-        approvedSongs.filter {
+    val mySongs = remember(myArtist, approvedSongs, currentArtistAllSongs, user) {
+        (currentArtistAllSongs + approvedSongs.filter {
             (myArtist != null && (it.artistId == myArtist.id || it.artistName.equals(myArtist.artistName, ignoreCase = true))) ||
-                    (user != null && it.artistName.equals(user.fullName, ignoreCase = true))
-        }
+                    (user != null && (it.artistId == user.id || it.artistName.equals(user.fullName, ignoreCase = true)))
+        }).distinctBy { it.id }
     }
 
     if (showVerificationDialog) {
@@ -702,7 +703,7 @@ private fun ArtistAccountPanel(
                 Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(22.dp))
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text("Artist Wallet", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = NeonEmerald)
+                    Text("PayChangu Payouts", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = NeonEmerald)
                     Text("MK %,.0f".format(wallet.availableBalance), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -991,8 +992,18 @@ private fun ArtistAccountPanel(
                 if (mySongs.isEmpty()) {
                     Text("No uploaded songs. Tap 'Upload Song' to publish your singles.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    mySongs.take(5).forEach { song ->
+                    mySongs.forEach { song ->
                         val isCurrent = currentSong?.id == song.id
+                        val statusLabel = when {
+                            !song.isCloudStored -> "KEPT IN APP DB"
+                            song.isPublished -> "PUBLISHED"
+                            else -> "PENDING REVIEW"
+                        }
+                        val statusColor = when {
+                            !song.isCloudStored -> ElectricCyan
+                            song.isPublished -> NeonEmerald
+                            else -> ZestAmber
+                        }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.background.copy(alpha = 0.5f),
@@ -1017,12 +1028,26 @@ private fun ArtistAccountPanel(
                                                 AnimatedAudioWaveIndicator(isPlaying = isPlaying, color = ElectricCyan, maxHeight = 12.dp)
                                             }
                                         }
-                                        Text("${song.playsCount} streams • MK %,.0f".format(song.playsCount * 3.5), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text("${song.playsCount} streams", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Surface(shape = RoundedCornerShape(4.dp), color = statusColor.copy(alpha = 0.18f)) {
+                                                Text(
+                                                    text = statusLabel,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = statusColor,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
-                                IconButton(onClick = { songToDelete = song }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete Track", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                IconButton(
+                                    onClick = { songToDelete = song },
+                                    modifier = Modifier.size(48.dp).testTag("delete_artist_song_${song.id}")
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete Track", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1069,6 +1094,7 @@ private fun MasterAdminAccountPanel(
     val withdrawalRequests by viewModel.allWithdrawalRequests.collectAsState()
     val userReports by viewModel.userReports.collectAsState()
     val payoutConfig by viewModel.payoutConfig.collectAsState()
+    val platformWallet by viewModel.platformWallet.collectAsState()
 
     val pendingVerifications = verificationRequests.count { it.status == com.example.data.model.VerificationStatus.PENDING }
     val pendingPayouts = withdrawalRequests.count { it.status == com.example.data.model.WithdrawalStatus.PENDING }
@@ -1148,6 +1174,69 @@ private fun MasterAdminAccountPanel(
             }
         }
 
+        // PayChangu Withdrawal Section Card
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, NeonEmerald.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth().testTag("admin_paychangu_withdrawal_card")
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("PayChangu Withdrawal Section", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(com.example.data.paychangu.PayChanguConfig.environmentLabel, fontSize = 11.sp, color = ZestCyan)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = NeonEmerald.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = if (com.example.data.paychangu.PayChanguConfig.isConfigured) "READY" else "SETUP KEY",
+                            color = if (com.example.data.paychangu.PayChanguConfig.isConfigured) NeonEmerald else ZestAmber,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Available Platform Revenue: MK %,.2f".format(platformWallet.availableBalanceMwk),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 18.sp,
+                    color = NeonEmerald
+                )
+                Text(
+                    text = "Disburse funds directly to Airtel Money (099/098) or TNM Mpamba (088/031) via PayChangu.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Button(
+                    onClick = { viewModel.navigateTo(Screen.PlatformRevenue) },
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_paychangu_withdraw_button")
+                ) {
+                    Icon(Icons.Default.Payments, contentDescription = null, tint = Color.Black)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Withdraw Revenue via PayChangu", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
         // Active Admin Notifications & Alerts
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -1199,6 +1288,12 @@ private fun MasterAdminAccountPanel(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                ProfileMenuItem(
+                    icon = Icons.Default.AccountBalanceWallet,
+                    title = "PayChangu Platform Withdrawals & Revenue",
+                    onClick = { viewModel.navigateTo(Screen.PlatformRevenue) }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                 ProfileMenuItem(
                     icon = Icons.Default.Settings,
                     title = "Admin Settings (17 Master Control Modules)",

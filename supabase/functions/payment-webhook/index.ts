@@ -151,6 +151,63 @@ serve(async (req) => {
       }
     }
 
+    // Reconcile matching platform withdrawal_transactions if reference matches
+    const { data: platTx } = await supabase
+      .from("withdrawal_transactions")
+      .select("id, amount_mwk, status")
+      .or(`provider_reference.eq.${txRef},external_reference.eq.${txRef}`)
+      .maybeSingle();
+
+    if (platTx && platTx.status !== "COMPLETED") {
+      const nowIso = new Date().toISOString();
+      const { data: pWallet } = await supabase
+        .from("platform_wallet")
+        .select("available_balance_mwk, pending_revenue_mwk, total_withdrawn_mwk")
+        .eq("id", "MAIN_PLATFORM_WALLET")
+        .maybeSingle();
+
+      if (rawWebhookStatus === "successful" || rawWebhookStatus === "success" || rawWebhookStatus === "completed") {
+        if (pWallet) {
+          await supabase
+            .from("platform_wallet")
+            .update({
+              pending_revenue_mwk: Math.max(0, Number(pWallet.pending_revenue_mwk ?? 0) - Number(platTx.amount_mwk ?? 0)),
+              total_withdrawn_mwk: Number(pWallet.total_withdrawn_mwk ?? 0) + Number(platTx.amount_mwk ?? 0),
+              updated_at: nowIso,
+            })
+            .eq("id", "MAIN_PLATFORM_WALLET");
+        }
+        await supabase
+          .from("withdrawal_transactions")
+          .update({
+            status: "COMPLETED",
+            completed_at: nowIso,
+            updated_at: nowIso,
+            notes: `PayChangu webhook confirmed: ${txRef}`,
+          })
+          .eq("id", platTx.id);
+      } else if (rawWebhookStatus === "failed" || rawWebhookStatus === "cancelled") {
+        if (pWallet) {
+          await supabase
+            .from("platform_wallet")
+            .update({
+              available_balance_mwk: Number(pWallet.available_balance_mwk ?? 0) + Number(platTx.amount_mwk ?? 0),
+              pending_revenue_mwk: Math.max(0, Number(pWallet.pending_revenue_mwk ?? 0) - Number(platTx.amount_mwk ?? 0)),
+              updated_at: nowIso,
+            })
+            .eq("id", "MAIN_PLATFORM_WALLET");
+        }
+        await supabase
+          .from("withdrawal_transactions")
+          .update({
+            status: "FAILED",
+            failure_reason: body.message || "PayChangu payout webhook reported failure",
+            updated_at: nowIso,
+          })
+          .eq("id", platTx.id);
+      }
+    }
+
     await supabase
       .from("payment_webhooks")
       .update({ processed: true })

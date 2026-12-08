@@ -7,6 +7,7 @@ import android.os.Environment
 import android.provider.OpenableColumns
 import com.example.data.local.*
 import com.example.data.model.*
+import com.example.data.network.NetworkConnectivityObserver
 import com.example.data.paychangu.PayChanguCheckoutResult
 import com.example.data.paychangu.PayChanguClient
 import com.example.data.paychangu.PayChanguConfig
@@ -45,6 +46,10 @@ class ZestMediaRepository(
     val listeningHistoryDao = database.listeningHistoryDao()
     val uploadJobDao = database.uploadJobDao()
     val userNotificationDao = database.userNotificationDao()
+    val newsArticleDao = database.newsArticleDao()
+
+    val networkObserver = NetworkConnectivityObserver(context)
+    val isOnline: StateFlow<Boolean> = networkObserver.isOnline
 
     val sessionManager = SessionManager(context)
     val supabaseClient = SupabaseClient()
@@ -80,8 +85,9 @@ class ZestMediaRepository(
     private val _userReports = MutableStateFlow<List<AdminReport>>(emptyList())
     val userReports: StateFlow<List<AdminReport>> = _userReports.asStateFlow()
 
-    private val _newsArticles = MutableStateFlow<List<NewsArticle>>(emptyList())
-    val newsArticles: StateFlow<List<NewsArticle>> = _newsArticles.asStateFlow()
+    val newsArticles: StateFlow<List<NewsArticle>> = newsArticleDao.getAllArticles()
+        .map { list -> list.map { it.toModel() } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private val _brandSponsorships = MutableStateFlow<List<BrandSponsorship>>(emptyList())
     val brandSponsorships: StateFlow<List<BrandSponsorship>> = _brandSponsorships.asStateFlow()
@@ -101,6 +107,21 @@ class ZestMediaRepository(
     private val _artistPaymentSettings = MutableStateFlow(ArtistPaymentSettings())
     val artistPaymentSettings: StateFlow<ArtistPaymentSettings> = _artistPaymentSettings.asStateFlow()
 
+    private val _isDarkTheme = MutableStateFlow(sessionManager.isDarkTheme)
+    val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
+
+    private val _selectedLanguage = MutableStateFlow(sessionManager.getSelectedLanguage())
+    val selectedLanguage: StateFlow<String> = _selectedLanguage.asStateFlow()
+
+    private val _isDataSaverEnabled = MutableStateFlow(sessionManager.isDataSaverEnabled())
+    val isDataSaverEnabled: StateFlow<Boolean> = _isDataSaverEnabled.asStateFlow()
+
+    private val _lastSettingsSyncTime = MutableStateFlow<Long?>(null)
+    val lastSettingsSyncTime: StateFlow<Long?> = _lastSettingsSyncTime.asStateFlow()
+
+    private val _isSettingsSyncing = MutableStateFlow(false)
+    val isSettingsSyncing: StateFlow<Boolean> = _isSettingsSyncing.asStateFlow()
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val userNotifications: Flow<List<UserNotification>> = currentUser.flatMapLatest { user ->
         if (user == null) flowOf(emptyList())
@@ -119,6 +140,7 @@ class ZestMediaRepository(
 
     init {
         SupabaseConfig.init(context)
+        PayChanguConfig.init(context)
         val saved = sessionManager.getUserSession()
         if (saved != null) {
             _currentUser.value = saved
@@ -127,10 +149,24 @@ class ZestMediaRepository(
             _artistPaymentSettings.value = sessionManager.getArtistPaymentSettings(saved.id)
         }
         scope.launch {
-            restoreAndValidateSession()
             seedInitialDatabaseIfEmpty()
             verifyOfflineDownloadsIntegrity()
-            syncAllDataFromSupabase()
+            if (networkObserver.isCurrentlyOnline()) {
+                restoreAndValidateSession()
+                flushPendingOfflinePlays()
+                syncAllDataFromSupabase()
+                syncPendingUploadsToCloud()
+            }
+        }
+        scope.launch {
+            isOnline.drop(1).collect { online ->
+                if (online) {
+                    restoreAndValidateSession()
+                    flushPendingOfflinePlays()
+                    syncAllDataFromSupabase()
+                    syncPendingUploadsToCloud()
+                }
+            }
         }
         scope.launch {
             observeUserLikes()
@@ -142,11 +178,8 @@ class ZestMediaRepository(
 
     suspend fun restoreAndValidateSession() = withContext(Dispatchers.IO) {
         val saved = sessionManager.getUserSession() ?: return@withContext
-        if (!SupabaseConfig.isConfigured) {
-            // Only keep emergency admin bootstrap if Supabase isn't configured yet
-            if (!SupabaseConfig.isOwnerEmail(saved.email) && !saved.authToken.isNullOrBlank()) {
-                return@withContext
-            }
+        if (!SupabaseConfig.isConfigured || !networkObserver.isCurrentlyOnline()) {
+            // Preserve locally cached session while offline so Room library & play history stay accessible
             return@withContext
         }
 
@@ -159,6 +192,8 @@ class ZestMediaRepository(
                     val session = refreshed.getOrThrow()
                     sessionManager.saveAuthSession(session)
                     _currentUser.value = session.user
+                    return@withContext
+                } else if (refreshed.exceptionOrNull() !is SupabaseUnauthorizedException) {
                     return@withContext
                 }
             }
@@ -192,12 +227,18 @@ class ZestMediaRepository(
             )
             sessionManager.saveUserSession(merged)
             _currentUser.value = merged
-        } else if (!refreshToken.isNullOrBlank()) {
-            val refreshed = supabaseClient.refreshSession(refreshToken)
-            if (refreshed.isSuccess) {
-                val session = refreshed.getOrThrow()
-                sessionManager.saveAuthSession(session)
-                _currentUser.value = session.user
+        } else if (verified.exceptionOrNull() is SupabaseUnauthorizedException) {
+            if (!refreshToken.isNullOrBlank()) {
+                val refreshed = supabaseClient.refreshSession(refreshToken)
+                if (refreshed.isSuccess) {
+                    val session = refreshed.getOrThrow()
+                    sessionManager.saveAuthSession(session)
+                    _currentUser.value = session.user
+                } else if (refreshed.exceptionOrNull() is SupabaseUnauthorizedException) {
+                    sessionManager.clearSession()
+                    _currentUser.value = null
+                    _sessionExpiredMessage.value = "Session expired. Please sign in again."
+                }
             } else {
                 sessionManager.clearSession()
                 _currentUser.value = null
@@ -412,18 +453,145 @@ class ZestMediaRepository(
     fun getSongsInPlaylist(playlistId: String): Flow<List<Song>> =
         playlistDao.getSongsInPlaylist(playlistId).map { list -> list.map { it.toSong() } }
 
-    suspend fun recordSongPlay(songId: String, userId: String? = null) = withContext(Dispatchers.IO) {
-        songDao.incrementPlayCount(songId)
+    suspend fun cacheSongMetadata(song: Song) = withContext(Dispatchers.IO) {
+        val local = songDao.getSongById(song.id)
+        val merged = song.copy(
+            isLiked = local?.isLiked ?: song.isLiked,
+            isOfflineDownloaded = local?.isOfflineDownloaded ?: song.isOfflineDownloaded,
+            localFilePath = local?.localFilePath ?: song.localFilePath,
+            playsCount = maxOf(local?.playsCount ?: 0L, song.playsCount)
+        )
+        songDao.insertSong(SongEntity.fromSong(merged))
+    }
+
+    suspend fun recordSongPlay(song: Song, userId: String? = null) = withContext(Dispatchers.IO) {
+        val existingSong = songDao.getSongById(song.id)
+        if (existingSong == null) {
+            songDao.insertSong(SongEntity.fromSong(song))
+        }
+        songDao.incrementPlayCount(song.id)
         val uid = userId ?: currentUser.value?.id ?: "guest_local"
-        listeningHistoryDao.recordPlay(UserListeningHistoryEntity("hist_${uid}_$songId", uid, songId, System.currentTimeMillis()))
-        if (SupabaseConfig.isConfigured) {
+        val entryId = "hist_${uid}_${song.id}"
+        val prev = listeningHistoryDao.getHistoryById(entryId)
+        val now = System.currentTimeMillis()
+        val pendingCount = (prev?.pendingRemoteSyncCount ?: 0) + 1
+        listeningHistoryDao.recordPlay(
+            UserListeningHistoryEntity(
+                id = entryId,
+                userId = uid,
+                songId = song.id,
+                playedAt = now,
+                songTitle = song.title,
+                artistId = song.artistId,
+                artistName = song.artistName,
+                coverUrl = song.coverUrl ?: existingSong?.coverUrl,
+                audioUrl = song.audioUrl.ifBlank { existingSong?.audioUrl.orEmpty() },
+                genre = song.genre,
+                durationSeconds = song.durationSeconds,
+                playCount = (prev?.playCount ?: 0) + 1,
+                pendingRemoteSyncCount = pendingCount,
+                lastSyncedAt = prev?.lastSyncedAt ?: 0L
+            )
+        )
+        if (SupabaseConfig.isConfigured && networkObserver.isCurrentlyOnline()) {
             val token = currentUser.value?.authToken?.takeIf { hasValidSupabaseToken(it) }
-            scope.launch { supabaseClient.incrementSongPlayRpc(songId, token) }
+            scope.launch {
+                val res = supabaseClient.incrementSongPlayRpc(song.id, token)
+                if (res.isSuccess) {
+                    listeningHistoryDao.markEntrySynced(entryId, System.currentTimeMillis())
+                }
+            }
         }
     }
 
+    suspend fun recordSongPlay(songId: String, userId: String? = null) = withContext(Dispatchers.IO) {
+        val cached = songDao.getSongById(songId)?.toSong()
+        if (cached != null) {
+            recordSongPlay(cached, userId)
+            return@withContext
+        }
+        songDao.incrementPlayCount(songId)
+        val uid = userId ?: currentUser.value?.id ?: "guest_local"
+        val entryId = "hist_${uid}_$songId"
+        val prev = listeningHistoryDao.getHistoryById(entryId)
+        val now = System.currentTimeMillis()
+        listeningHistoryDao.recordPlay(
+            UserListeningHistoryEntity(
+                id = entryId,
+                userId = uid,
+                songId = songId,
+                playedAt = now,
+                songTitle = prev?.songTitle.orEmpty(),
+                artistId = prev?.artistId.orEmpty(),
+                artistName = prev?.artistName.orEmpty(),
+                coverUrl = prev?.coverUrl,
+                audioUrl = prev?.audioUrl.orEmpty(),
+                genre = prev?.genre ?: "Afro-Pop",
+                durationSeconds = prev?.durationSeconds ?: 210,
+                playCount = (prev?.playCount ?: 0) + 1,
+                pendingRemoteSyncCount = (prev?.pendingRemoteSyncCount ?: 0) + 1,
+                lastSyncedAt = prev?.lastSyncedAt ?: 0L
+            )
+        )
+        if (SupabaseConfig.isConfigured && networkObserver.isCurrentlyOnline()) {
+            val token = currentUser.value?.authToken?.takeIf { hasValidSupabaseToken(it) }
+            scope.launch {
+                val res = supabaseClient.incrementSongPlayRpc(songId, token)
+                if (res.isSuccess) {
+                    listeningHistoryDao.markEntrySynced(entryId, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    suspend fun flushPendingOfflinePlays(): Int = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured || !networkObserver.isCurrentlyOnline()) return@withContext 0
+        val pending = listeningHistoryDao.getPendingSyncEntries()
+        if (pending.isEmpty()) return@withContext 0
+        val token = currentUser.value?.authToken?.takeIf { hasValidSupabaseToken(it) }
+        var syncedCount = 0
+        pending.forEach { entry ->
+            var allSucceeded = true
+            val attempts = entry.pendingRemoteSyncCount.coerceIn(1, 20)
+            repeat(attempts) {
+                val res = supabaseClient.incrementSongPlayRpc(entry.songId, token)
+                if (res.isFailure) {
+                    allSucceeded = false
+                }
+            }
+            if (allSucceeded) {
+                listeningHistoryDao.markEntrySynced(entry.id, System.currentTimeMillis())
+                syncedCount++
+            }
+        }
+        syncedCount
+    }
+
     fun getRecentlyPlayedSongs(userId: String): Flow<List<Song>> =
-        listeningHistoryDao.getRecentlyPlayedSongs(userId).map { list -> list.map { it.toSong() } }
+        getPlayHistoryItems(userId).map { list -> list.map { it.song } }
+
+    fun getPlayHistoryItems(userId: String): Flow<List<PlayHistoryItem>> =
+        combine(
+            listeningHistoryDao.getHistoryEntries(userId),
+            songDao.getAllSongsForAdmin()
+        ) { history, cachedSongs ->
+            val songById = cachedSongs.associate { it.id to it.toSong() }
+            history.map { entry ->
+                val resolvedSong = songById[entry.songId] ?: entry.toFallbackSong()
+                PlayHistoryItem(
+                    id = entry.id,
+                    song = resolvedSong,
+                    playedAt = entry.playedAt,
+                    playCount = entry.playCount.coerceAtLeast(1),
+                    isPendingSync = entry.pendingRemoteSyncCount > 0
+                )
+            }
+        }
+
+    suspend fun clearListeningHistory(userId: String? = null) = withContext(Dispatchers.IO) {
+        val uid = userId ?: currentUser.value?.id ?: "guest_local"
+        listeningHistoryDao.clearHistoryForUser(uid)
+    }
 
     suspend fun searchSongs(query: String): Flow<List<Song>> = withContext(Dispatchers.IO) {
         songDao.searchSongs(query.trim()).map { list -> list.map { it.toSong() } }
@@ -449,6 +617,7 @@ class ZestMediaRepository(
             remoteSongs.forEach { s ->
                 val local = songDao.getSongById(s.id)
                 val merged = s.copy(
+                    coverUrl = s.coverUrl?.takeIf { it.isNotBlank() } ?: local?.coverUrl,
                     isLiked = local?.isLiked ?: s.isLiked,
                     isOfflineDownloaded = local?.isOfflineDownloaded ?: false,
                     localFilePath = local?.localFilePath
@@ -459,12 +628,17 @@ class ZestMediaRepository(
     }
 
     suspend fun resolvePlayableStream(song: Song): Pair<String?, Map<String, String>?> = withContext(Dispatchers.IO) {
-        // 1. Offline file verified on disk -> AudioPlayerManager reads localFilePath directly
+        // 1. Offline downloaded file or local persistent uploaded file when offline / not yet synced to cloud
         val localPath = song.localFilePath
-        if (song.isOfflineDownloaded && !localPath.isNullOrBlank()) {
+        if (!localPath.isNullOrBlank()) {
             val f = File(localPath)
             if (f.exists() && f.length() > 0L) {
-                return@withContext null to null
+                if (song.isOfflineDownloaded) {
+                    return@withContext null to null
+                }
+                if (!song.isCloudStored || !SupabaseConfig.isConfigured || !networkObserver.isCurrentlyOnline() || !song.audioUrl.startsWith("http")) {
+                    return@withContext f.absolutePath to null
+                }
             }
         }
 
@@ -616,8 +790,35 @@ class ZestMediaRepository(
 
     suspend fun deleteSong(songId: String) = withContext(Dispatchers.IO) {
         val song = songDao.getSongById(songId)
+        val jobsForSong = uploadJobDao.getAllJobsList().filter { it.songId == songId }
         songDao.deleteSongById(songId)
+        uploadJobDao.deleteJobsForSong(songId)
         deleteOfflineDownload(songId)
+
+        // Clean any persistent or staged media files belonging strictly to this songId
+        listOfNotNull(
+            song?.localFilePath,
+            song?.coverUrl?.takeIf { it.startsWith("/") || it.startsWith("file://") }?.removePrefix("file://"),
+            song?.audioUrl?.takeIf { it.startsWith("/") || it.startsWith("file://") }?.removePrefix("file://")
+        ).plus(
+            jobsForSong.flatMap { listOfNotNull(it.stagedAudioPath, it.stagedArtworkPath) }
+        ).distinct().forEach { path ->
+            runCatching {
+                val f = File(path)
+                if (f.exists()) f.delete()
+            }
+        }
+        listOf(
+            File(context.filesDir, "persistent_uploads"),
+            File(context.filesDir, "upload_staging")
+        ).forEach { dir ->
+            if (dir.exists()) {
+                dir.listFiles()?.filter { it.name.startsWith(songId) }?.forEach { f ->
+                    runCatching { f.delete() }
+                }
+            }
+        }
+
         val uid = currentUser.value?.id
         if (uid != null) {
             likedSongDao.removeLike(songId, uid)
@@ -661,14 +862,14 @@ class ZestMediaRepository(
             return@withContext Result.failure(IllegalArgumentException("Cover artwork is required."))
         }
 
-        val stagingDir = File(context.filesDir, "upload_staging").apply { if (!exists()) mkdirs() }
+        val persistentDir = File(context.filesDir, "persistent_uploads").apply { if (!exists()) mkdirs() }
         val jobId = "job_${System.currentTimeMillis()}"
         val songId = "s_upl_${System.currentTimeMillis()}"
 
-        // 1. Copy & validate audio file from content URI or file path
+        // 1. Copy & validate audio file into permanent app storage (kept until explicitly deleted)
         val stagedAudio = stageFileFromUri(
             uriString = audioUriString,
-            destDir = stagingDir,
+            destDir = persistentDir,
             baseName = "${songId}_audio"
         ).getOrElse { err ->
             return@withContext Result.failure(err)
@@ -691,48 +892,55 @@ class ZestMediaRepository(
             return@withContext Result.failure(IllegalArgumentException("Audio file exceeds the 100 MB limit (${AudioStorageValidator.formatBytes(audioSize)})."))
         }
 
-        // Rename staged audio file with verified extension
-        val finalStagedAudio = File(stagingDir, "${songId}.$detectedAudioExt")
-        if (audioFile.absolutePath != finalStagedAudio.absolutePath) {
-            audioFile.copyTo(finalStagedAudio, overwrite = true)
+        val finalPersistentAudio = File(persistentDir, "${songId}.$detectedAudioExt")
+        if (audioFile.absolutePath != finalPersistentAudio.absolutePath) {
+            audioFile.copyTo(finalPersistentAudio, overwrite = true)
             audioFile.delete()
         }
 
         // 2. Compute SHA-256 content hash to prevent duplicate songs and allow safe retries
-        val contentHash = computeSha256(finalStagedAudio)
+        val contentHash = computeSha256(finalPersistentAudio)
         val existingSong = songDao.findSongByContentHash(user.id, contentHash)
         if (existingSong != null) {
-            finalStagedAudio.delete()
+            finalPersistentAudio.delete()
             return@withContext Result.failure(
                 IllegalStateException("Duplicate upload blocked: this exact audio file is already stored as '${existingSong.title}'.")
             )
         }
 
-        // Reuse existing failed job if identical track is re-submitted instead of creating duplicate IDs
         val existingJob = uploadJobDao.findJobByHash(user.id, contentHash)?.toModel()
         val effectiveJobId = existingJob?.id ?: jobId
         val effectiveSongId = existingJob?.songId ?: songId
 
-        // 3. Stage & validate cover artwork
+        val persistentSongAudio = if (effectiveSongId != songId) {
+            val target = File(persistentDir, "${effectiveSongId}.$detectedAudioExt")
+            finalPersistentAudio.copyTo(target, overwrite = true)
+            finalPersistentAudio.delete()
+            target
+        } else {
+            finalPersistentAudio
+        }
+
+        // 3. Stage & validate cover artwork permanently alongside audio
         val stagedCover = stageFileFromUri(
             uriString = coverUriString,
-            destDir = stagingDir,
+            destDir = persistentDir,
             baseName = "${effectiveSongId}_cover"
         ).getOrElse { err ->
             return@withContext Result.failure(IllegalArgumentException("Could not read cover artwork: ${err.message}"))
         }
         val coverExt = AudioStorageValidator.resolveArtworkExtension(stagedCover.second)
-        val finalStagedCover = File(stagingDir, "${effectiveSongId}_cover.$coverExt")
-        if (stagedCover.first.absolutePath != finalStagedCover.absolutePath) {
-            stagedCover.first.copyTo(finalStagedCover, overwrite = true)
+        val finalPersistentCover = File(persistentDir, "${effectiveSongId}_cover.$coverExt")
+        if (stagedCover.first.absolutePath != finalPersistentCover.absolutePath) {
+            stagedCover.first.copyTo(finalPersistentCover, overwrite = true)
             stagedCover.first.delete()
         }
-        if (finalStagedCover.length() > AudioStorageValidator.MAX_ARTWORK_SIZE_BYTES) {
+        if (finalPersistentCover.length() > AudioStorageValidator.MAX_ARTWORK_SIZE_BYTES) {
             return@withContext Result.failure(IllegalArgumentException("Cover artwork exceeds 10 MB limit."))
         }
 
         // 4. Extract real audio duration via MediaMetadataRetriever
-        val durationSecs = extractAudioDurationSeconds(finalStagedAudio)
+        val durationSecs = extractAudioDurationSeconds(persistentSongAudio)
 
         // 5. Generate permanent storage object paths
         val targetAudioBucket = if (isAdmin) {
@@ -752,14 +960,14 @@ class ZestMediaRepository(
             genre = genre,
             releaseYear = releaseYear.trim().ifBlank { "2026" },
             lyrics = lyrics?.trim()?.ifBlank { null },
-            stagedAudioPath = finalStagedAudio.absolutePath,
-            stagedArtworkPath = finalStagedCover.absolutePath,
+            stagedAudioPath = persistentSongAudio.absolutePath,
+            stagedArtworkPath = finalPersistentCover.absolutePath,
             audioBucket = targetAudioBucket,
             audioObjectPath = audioObjectPath,
             artworkBucket = AudioStorageValidator.BUCKET_ARTWORK,
             artworkObjectPath = artworkObjectPath,
             fileSizeBytes = audioSize,
-            artworkSizeBytes = finalStagedCover.length(),
+            artworkSizeBytes = finalPersistentCover.length(),
             audioFormat = detectedAudioExt,
             durationSeconds = durationSecs,
             contentHash = contentHash,
@@ -784,6 +992,29 @@ class ZestMediaRepository(
         executeUploadJob(job)
     }
 
+    suspend fun syncPendingUploadsToCloud(): Int = withContext(Dispatchers.IO) {
+        val user = _currentUser.value ?: return@withContext 0
+        if (!SupabaseConfig.isConfigured || !networkObserver.isCurrentlyOnline() || !hasValidSupabaseToken(user.authToken)) {
+            return@withContext 0
+        }
+        val pendingJobs = uploadJobDao.getAllJobsList()
+            .map { it.toModel() }
+            .filter {
+                it.artistId == user.id &&
+                    (it.state == UploadJobState.QUEUED || it.state == UploadJobState.FAILED) &&
+                    File(it.stagedAudioPath).let { f -> f.exists() && f.length() > 0L }
+            }
+        var synced = 0
+        for (job in pendingJobs) {
+            val res = executeUploadJob(job.copy(errorMessage = null))
+            if (res.isSuccess) {
+                val uploadedSong = res.getOrNull()
+                if (uploadedSong?.isCloudStored == true) synced++
+            }
+        }
+        synced
+    }
+
     private suspend fun updateUploadJobProgress(job: UploadJob) {
         val updated = job.copy(updatedAt = System.currentTimeMillis())
         _activeUploadJob.value = updated
@@ -792,21 +1023,74 @@ class ZestMediaRepository(
 
     private suspend fun executeUploadJob(initialJob: UploadJob): Result<Song> {
         var currentJob = initialJob
-        val token = currentUser.value?.authToken
-        val isAdmin = currentUser.value?.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(currentUser.value?.email)
+        val user = currentUser.value
+        val token = user?.authToken
+        val isAdmin = user?.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(user?.email)
+
+        val audioFile = File(currentJob.stagedAudioPath)
+        val coverFile = currentJob.stagedArtworkPath?.let { File(it) }
+        if (!audioFile.exists() || audioFile.length() <= 0L) {
+            val failedJob = currentJob.copy(
+                state = UploadJobState.FAILED,
+                errorMessage = "Audio file is no longer available on device. Please select the file again.",
+                updatedAt = System.currentTimeMillis()
+            )
+            _activeUploadJob.value = failedJob
+            uploadJobDao.upsertJob(UploadJobEntity.fromModel(failedJob))
+            return Result.failure(IllegalStateException(failedJob.errorMessage!!))
+        }
+
+        // Persist the uploaded song into the local Room database immediately so it ALWAYS stays in the app until deleted.
+        val existingDbSong = songDao.getSongById(currentJob.songId)
+        val localPersistedSong = Song(
+            id = currentJob.songId,
+            title = currentJob.title,
+            artistId = currentJob.artistId,
+            artistName = currentJob.artistName,
+            coverUrl = coverFile?.takeIf { it.exists() }?.absolutePath ?: existingDbSong?.coverUrl,
+            audioUrl = audioFile.absolutePath,
+            durationSeconds = currentJob.durationSeconds.coerceAtLeast(1),
+            playsCount = existingDbSong?.playsCount ?: 0L,
+            likesCount = existingDbSong?.likesCount ?: 0,
+            isLiked = existingDbSong?.isLiked ?: false,
+            isOfflineDownloaded = existingDbSong?.isOfflineDownloaded ?: false,
+            localFilePath = audioFile.absolutePath,
+            genre = currentJob.genre,
+            releaseYear = currentJob.releaseYear,
+            approved = isAdmin || (existingDbSong?.approved == true),
+            lyrics = currentJob.lyrics,
+            audioBucket = currentJob.audioBucket,
+            audioObjectPath = "",
+            artworkBucket = currentJob.artworkBucket,
+            artworkObjectPath = "",
+            fileSizeBytes = currentJob.fileSizeBytes,
+            artworkSizeBytes = currentJob.artworkSizeBytes,
+            audioFormat = currentJob.audioFormat,
+            uploadDate = existingDbSong?.uploadDate ?: currentJob.createdAt,
+            approvalStatus = if (isAdmin) ApprovalStatus.APPROVED else ApprovalStatus.PENDING,
+            publicationStatus = if (isAdmin) PublicationStatus.PUBLISHED else PublicationStatus.UNPUBLISHED,
+            contentHash = currentJob.contentHash
+        )
+        songDao.insertSong(SongEntity.fromSong(localPersistedSong))
+
+        // If offline, awaiting Supabase key, or bootstrap-only session, keep song in Room & queue cloud sync automatically.
+        if (!SupabaseConfig.isConfigured || !networkObserver.isCurrentlyOnline() || !hasValidSupabaseToken(token)) {
+            val reason = when {
+                !SupabaseConfig.isConfigured -> "Kept in app database. Configure Supabase Live to sync to cloud."
+                !networkObserver.isCurrentlyOnline() -> "Kept in app database (Offline). Will auto-sync to Supabase when online."
+                else -> "Kept in app database. Sign in with Supabase session to sync to cloud."
+            }
+            val queuedJob = currentJob.copy(
+                state = UploadJobState.QUEUED,
+                progress = 1.0f,
+                errorMessage = reason
+            )
+            updateUploadJobProgress(queuedJob)
+            return Result.success(localPersistedSong)
+        }
 
         try {
             updateUploadJobProgress(currentJob)
-
-            val audioFile = File(currentJob.stagedAudioPath)
-            val coverFile = currentJob.stagedArtworkPath?.let { File(it) }
-            if (!audioFile.exists() || audioFile.length() <= 0L) {
-                throw IllegalStateException("Staged audio file is no longer available on device. Please select the file again.")
-            }
-
-            if (!SupabaseConfig.isConfigured) {
-                throw IllegalStateException("Supabase storage is not configured with an Anon Key yet. Your upload is staged locally — configure Supabase Live in Admin Console, then tap Retry.")
-            }
 
             // Step A: Upload Artwork to 'artwork' bucket and verify
             if (coverFile != null && coverFile.exists() && coverFile.length() > 0L) {
@@ -865,10 +1149,10 @@ class ZestMediaRepository(
 
             storageClient.verifyObjectExists(currentJob.audioBucket, currentJob.audioObjectPath, token)
                 .getOrElse { err ->
-                    throw IllegalStateException("Cloud verification failed — song cannot be marked uploaded until object exists: ${err.message}")
+                    throw IllegalStateException("Cloud verification failed — retrying will sync this track to cloud storage: ${err.message}")
                 }
 
-            // Step D: Save song metadata + permanent storage paths in DB
+            // Step D: Save song metadata + permanent storage paths in DB (while preserving persistent localFilePath until deleted)
             currentJob = currentJob.copy(state = UploadJobState.SAVING_METADATA, progress = 0.95f)
             updateUploadJobProgress(currentJob)
 
@@ -879,42 +1163,24 @@ class ZestMediaRepository(
             }
             val cloudCoverUrl = if (currentJob.artworkObjectPath.isNotBlank()) {
                 storageClient.getPublicUrl(currentJob.artworkBucket, currentJob.artworkObjectPath)
-            } else null
+            } else coverFile?.takeIf { it.exists() }?.absolutePath
 
-            val song = Song(
-                id = currentJob.songId,
-                title = currentJob.title,
-                artistId = currentJob.artistId,
-                artistName = currentJob.artistName,
-                coverUrl = cloudCoverUrl,
+            val song = localPersistedSong.copy(
+                coverUrl = cloudCoverUrl ?: localPersistedSong.coverUrl,
                 audioUrl = cloudAudioUrl,
-                durationSeconds = currentJob.durationSeconds.coerceAtLeast(1),
-                playsCount = 0L,
-                likesCount = 0,
-                genre = currentJob.genre,
-                releaseYear = currentJob.releaseYear,
-                approved = isAdmin,
-                lyrics = currentJob.lyrics,
+                localFilePath = audioFile.absolutePath,
                 audioBucket = currentJob.audioBucket,
                 audioObjectPath = currentJob.audioObjectPath,
                 artworkBucket = currentJob.artworkBucket,
-                artworkObjectPath = currentJob.artworkObjectPath,
-                fileSizeBytes = currentJob.fileSizeBytes,
-                artworkSizeBytes = currentJob.artworkSizeBytes,
-                audioFormat = currentJob.audioFormat,
-                uploadDate = System.currentTimeMillis(),
-                approvalStatus = if (isAdmin) ApprovalStatus.APPROVED else ApprovalStatus.PENDING,
-                publicationStatus = if (isAdmin) PublicationStatus.PUBLISHED else PublicationStatus.UNPUBLISHED,
-                contentHash = currentJob.contentHash
+                artworkObjectPath = currentJob.artworkObjectPath
             )
 
             storageClient.upsertSongRecord(song, token).getOrElse { err ->
-                throw IllegalStateException("Uploaded file verified, but saving database metadata failed: ${err.message}")
+                throw IllegalStateException("Uploaded file verified, but saving Supabase database row failed: ${err.message}")
             }
 
             songDao.insertSong(SongEntity.fromSong(song))
 
-            // Mark upload job completed ONLY after verification & DB save succeeded
             currentJob = currentJob.copy(
                 state = UploadJobState.COMPLETED,
                 progress = 1.0f,
@@ -923,15 +1189,11 @@ class ZestMediaRepository(
             updateUploadJobProgress(currentJob)
             storageClient.upsertUploadJobRecord(currentJob, token)
 
-            // Safe cleanup of temporary staged copies now that cloud storage is verified
-            if (audioFile.exists()) audioFile.delete()
-            if (coverFile != null && coverFile.exists()) coverFile.delete()
-
             return Result.success(song)
         } catch (e: Exception) {
             val failedJob = currentJob.copy(
                 state = UploadJobState.FAILED,
-                errorMessage = e.message ?: "Upload interrupted.",
+                errorMessage = "${e.message ?: "Cloud upload interrupted."} Song remains safely kept in app database until deleted.",
                 updatedAt = System.currentTimeMillis()
             )
             _activeUploadJob.value = failedJob
@@ -1392,8 +1654,69 @@ class ZestMediaRepository(
         Result.success(Unit)
     }
 
+    suspend fun forceRefreshFromSupabase(): Result<Int> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured) {
+            return@withContext Result.failure(
+                IllegalStateException("Supabase is not configured. Check your project secrets.")
+            )
+        }
+        if (!networkObserver.isCurrentlyOnline()) {
+            return@withContext Result.failure(
+                IllegalStateException("Offline: Showing locally cached Room catalog & play history.")
+            )
+        }
+        flushPendingOfflinePlays()
+        val token = _currentUser.value?.authToken?.takeIf { hasValidSupabaseToken(it) }
+        val publishedResult = storageClient.fetchPublishedSongs(token)
+        val catalogResult = supabaseClient.fetchAllSongs(token)
+
+        var primaryError: Throwable? = publishedResult.exceptionOrNull()
+        var syncedSongs = 0
+
+        publishedResult.onSuccess { remoteSongs ->
+            syncedSongs = maxOf(syncedSongs, remoteSongs.size)
+            remoteSongs.forEach { s ->
+                val local = songDao.getSongById(s.id)
+                val merged = s.copy(
+                    isLiked = local?.isLiked ?: s.isLiked,
+                    isOfflineDownloaded = local?.isOfflineDownloaded ?: false,
+                    localFilePath = local?.localFilePath
+                )
+                songDao.insertSong(SongEntity.fromSong(merged))
+            }
+        }
+
+        catalogResult.onSuccess { remoteSongs ->
+            primaryError = null
+            syncedSongs = maxOf(syncedSongs, remoteSongs.size)
+            remoteSongs.forEach { s ->
+                val local = songDao.getSongById(s.id)
+                val merged = s.copy(
+                    isLiked = local?.isLiked ?: s.isLiked,
+                    isOfflineDownloaded = local?.isOfflineDownloaded ?: false,
+                    localFilePath = local?.localFilePath
+                )
+                songDao.insertSong(SongEntity.fromSong(merged))
+            }
+        }.onFailure { err ->
+            if (primaryError == null && publishedResult.isFailure) {
+                primaryError = err
+            }
+        }
+
+        syncAllDataFromSupabase()
+
+        if (publishedResult.isFailure && catalogResult.isFailure) {
+            Result.failure(
+                primaryError ?: IllegalStateException("Could not reach Supabase. Please check your connection.")
+            )
+        } else {
+            Result.success(syncedSongs)
+        }
+    }
+
     suspend fun syncAllDataFromSupabase() = withContext(Dispatchers.IO) {
-        if (!SupabaseConfig.isConfigured) return@withContext
+        if (!SupabaseConfig.isConfigured || !networkObserver.isCurrentlyOnline()) return@withContext
         val user = _currentUser.value
         val token = user?.authToken?.takeIf { hasValidSupabaseToken(it) }
         val isAdmin = user != null && (user.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(user.email))
@@ -1403,6 +1726,7 @@ class ZestMediaRepository(
             remoteSongs.forEach { s ->
                 val local = songDao.getSongById(s.id)
                 val merged = s.copy(
+                    coverUrl = s.coverUrl?.takeIf { it.isNotBlank() } ?: local?.coverUrl,
                     isLiked = local?.isLiked ?: s.isLiked,
                     isOfflineDownloaded = local?.isOfflineDownloaded ?: false,
                     localFilePath = local?.localFilePath
@@ -1416,11 +1740,32 @@ class ZestMediaRepository(
             }
         }
         supabaseClient.fetchNewsArticles(token).onSuccess { articles ->
-            _newsArticles.value = articles
+            if (articles.isNotEmpty()) {
+                newsArticleDao.insertArticles(articles.map { NewsArticleEntity.fromModel(it) })
+            }
         }
         supabaseClient.fetchAdCampaigns(token).onSuccess { campaigns ->
             if (campaigns.isNotEmpty()) {
                 advertisingDao.insertCampaigns(campaigns.map { AdCampaignEntity.fromModel(it) })
+            }
+        }
+        if (isAdmin && token != null && sessionManager.isPlatformSettingsPendingSync) {
+            val pushPlatform = supabaseClient.upsertPlatformSettings(
+                authToken = token,
+                settings = CloudPlatformSettings(
+                    isAdsEnabled = _adConfig.value.isAdsEnabled,
+                    admobAppId = _adConfig.value.appId,
+                    admobBannerUnitId = _adConfig.value.bannerAdUnitId,
+                    admobInterstitialUnitId = _adConfig.value.interstitialAdUnitId,
+                    royaltyRatePerStream = _payoutConfig.value.royaltyRatePerStream,
+                    minWithdrawalMwk = _payoutConfig.value.minWithdrawalMwk,
+                    gatewayMode = _payoutConfig.value.gatewayMode,
+                    airtelDisbursementsEnabled = _payoutConfig.value.airtelDisbursementsEnabled,
+                    tnmMpambaDisbursementsEnabled = _payoutConfig.value.tnmMpambaDisbursementsEnabled
+                )
+            )
+            if (pushPlatform.isSuccess) {
+                sessionManager.isPlatformSettingsPendingSync = false
             }
         }
         supabaseClient.fetchPlatformSettings(token).onSuccess { ps ->
@@ -1441,22 +1786,39 @@ class ZestMediaRepository(
                     airtelDisbursementsEnabled = ps.airtelDisbursementsEnabled,
                     tnmMpambaDisbursementsEnabled = ps.tnmMpambaDisbursementsEnabled
                 )
+                _lastSettingsSyncTime.value = System.currentTimeMillis()
             }
         }
 
         if (user == null || token == null) return@withContext
+
+        if (sessionManager.isAccountSettingsPendingSync) {
+            val pushAccount = persistAccountSettingsRemote(
+                user = user,
+                listenerSettings = _listenerSettings.value,
+                privacySettings = _artistPrivacySettings.value,
+                paymentSettings = _artistPaymentSettings.value
+            )
+            if (pushAccount.isSuccess) {
+                sessionManager.isAccountSettingsPendingSync = false
+            }
+        }
 
         supabaseClient.fetchAccountSettings(user.id, token).onSuccess { snap ->
             if (snap != null) {
                 _listenerSettings.value = snap.listenerSettings
                 _artistPrivacySettings.value = snap.artistPrivacySettings
                 _artistPaymentSettings.value = snap.artistPaymentSettings
+                _selectedLanguage.value = snap.appLanguage
+                _isDataSaverEnabled.value = snap.dataSaverEnabled
+                _isDarkTheme.value = snap.isDarkTheme
                 sessionManager.saveListenerSettings(user.id, snap.listenerSettings)
                 sessionManager.saveArtistPrivacySettings(user.id, snap.artistPrivacySettings)
                 sessionManager.saveArtistPaymentSettings(user.id, snap.artistPaymentSettings)
                 sessionManager.saveSelectedLanguage(snap.appLanguage)
                 sessionManager.saveDataSaverEnabled(snap.dataSaverEnabled)
                 sessionManager.isDarkTheme = snap.isDarkTheme
+                _lastSettingsSyncTime.value = System.currentTimeMillis()
             }
         }
         supabaseClient.fetchUserLikes(user.id, token).onSuccess { songIds ->
@@ -1478,7 +1840,27 @@ class ZestMediaRepository(
         }
         supabaseClient.fetchListeningHistory(user.id, token).onSuccess { history ->
             history.forEach { (sid, ts) ->
-                listeningHistoryDao.recordPlay(UserListeningHistoryEntity("hist_${user.id}_$sid", user.id, sid, ts))
+                val entryId = "hist_${user.id}_$sid"
+                val existing = listeningHistoryDao.getHistoryById(entryId)
+                val cachedSong = songDao.getSongById(sid)
+                listeningHistoryDao.recordPlay(
+                    UserListeningHistoryEntity(
+                        id = entryId,
+                        userId = user.id,
+                        songId = sid,
+                        playedAt = maxOf(existing?.playedAt ?: 0L, ts),
+                        songTitle = existing?.songTitle?.ifBlank { null } ?: cachedSong?.title.orEmpty(),
+                        artistId = existing?.artistId?.ifBlank { null } ?: cachedSong?.artistId.orEmpty(),
+                        artistName = existing?.artistName?.ifBlank { null } ?: cachedSong?.artistName.orEmpty(),
+                        coverUrl = existing?.coverUrl ?: cachedSong?.coverUrl,
+                        audioUrl = existing?.audioUrl?.ifBlank { null } ?: cachedSong?.audioUrl.orEmpty(),
+                        genre = existing?.genre?.ifBlank { null } ?: cachedSong?.genre ?: "Afro-Pop",
+                        durationSeconds = existing?.durationSeconds ?: cachedSong?.durationSeconds ?: 210,
+                        playCount = maxOf(existing?.playCount ?: 1, 1),
+                        pendingRemoteSyncCount = existing?.pendingRemoteSyncCount ?: 0,
+                        lastSyncedAt = System.currentTimeMillis()
+                    )
+                )
             }
         }
         supabaseClient.fetchUserNotifications(user.id, token).onSuccess { notifications ->
@@ -1583,6 +1965,7 @@ class ZestMediaRepository(
         val user = _currentUser.value
         sessionManager.saveArtistPrivacySettings(user?.id, settings)
         _artistPrivacySettings.value = settings
+        sessionManager.isAccountSettingsPendingSync = true
         persistAccountSettingsRemote(
             user = user,
             listenerSettings = _listenerSettings.value,
@@ -1595,6 +1978,7 @@ class ZestMediaRepository(
         val user = _currentUser.value
         sessionManager.saveListenerSettings(user?.id, settings)
         _listenerSettings.value = settings
+        sessionManager.isAccountSettingsPendingSync = true
         persistAccountSettingsRemote(
             user = user,
             listenerSettings = settings,
@@ -1611,6 +1995,7 @@ class ZestMediaRepository(
         )
         sessionManager.saveArtistPaymentSettings(user?.id, updated)
         _artistPaymentSettings.value = updated
+        sessionManager.isAccountSettingsPendingSync = true
         val token = user?.authToken
         if (SupabaseConfig.isConfigured && user != null && hasValidSupabaseToken(token)) {
             supabaseClient.updateArtistProfile(
@@ -1632,6 +2017,27 @@ class ZestMediaRepository(
         )
     }
 
+    fun updateDarkTheme(enabled: Boolean) {
+        sessionManager.isDarkTheme = enabled
+        _isDarkTheme.value = enabled
+        sessionManager.isAccountSettingsPendingSync = true
+        scope.launch { syncCurrentAccountPreferences() }
+    }
+
+    fun updateSelectedLanguage(lang: String) {
+        sessionManager.saveSelectedLanguage(lang)
+        _selectedLanguage.value = lang
+        sessionManager.isAccountSettingsPendingSync = true
+        scope.launch { syncCurrentAccountPreferences() }
+    }
+
+    fun updateDataSaverEnabled(enabled: Boolean) {
+        sessionManager.saveDataSaverEnabled(enabled)
+        _isDataSaverEnabled.value = enabled
+        sessionManager.isAccountSettingsPendingSync = true
+        scope.launch { syncCurrentAccountPreferences() }
+    }
+
     suspend fun syncCurrentAccountPreferences(): Result<Unit> = withContext(Dispatchers.IO) {
         persistAccountSettingsRemote(
             user = _currentUser.value,
@@ -1639,6 +2045,165 @@ class ZestMediaRepository(
             privacySettings = _artistPrivacySettings.value,
             paymentSettings = _artistPaymentSettings.value
         )
+    }
+
+    suspend fun refreshLiveSettingsFromCloud(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured || !networkObserver.isCurrentlyOnline()) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    if (!SupabaseConfig.isConfigured) "Saved locally — configure Supabase Live for cloud sync."
+                    else "Offline — showing cached local settings."
+                )
+            )
+        }
+        _isSettingsSyncing.value = true
+        try {
+            val user = _currentUser.value
+            val token = user?.authToken?.takeIf { hasValidSupabaseToken(it) }
+            val isAdmin = user != null && (user.role == UserRole.ADMIN || SupabaseConfig.isOwnerEmail(user.email))
+
+            if (isAdmin && token != null && sessionManager.isPlatformSettingsPendingSync) {
+                val pushRes = supabaseClient.upsertPlatformSettings(
+                    authToken = token,
+                    settings = CloudPlatformSettings(
+                        isAdsEnabled = _adConfig.value.isAdsEnabled,
+                        admobAppId = _adConfig.value.appId,
+                        admobBannerUnitId = _adConfig.value.bannerAdUnitId,
+                        admobInterstitialUnitId = _adConfig.value.interstitialAdUnitId,
+                        royaltyRatePerStream = _payoutConfig.value.royaltyRatePerStream,
+                        minWithdrawalMwk = _payoutConfig.value.minWithdrawalMwk,
+                        gatewayMode = _payoutConfig.value.gatewayMode,
+                        airtelDisbursementsEnabled = _payoutConfig.value.airtelDisbursementsEnabled,
+                        tnmMpambaDisbursementsEnabled = _payoutConfig.value.tnmMpambaDisbursementsEnabled
+                    )
+                )
+                if (pushRes.isSuccess) sessionManager.isPlatformSettingsPendingSync = false
+            }
+
+            supabaseClient.fetchPlatformSettings(token).onSuccess { ps ->
+                if (ps != null) {
+                    sessionManager.isAdsEnabled = ps.isAdsEnabled
+                    _adConfig.update {
+                        it.copy(
+                            isAdsEnabled = ps.isAdsEnabled,
+                            appId = ps.admobAppId,
+                            bannerAdUnitId = ps.admobBannerUnitId,
+                            interstitialAdUnitId = ps.admobInterstitialUnitId
+                        )
+                    }
+                    _payoutConfig.value = PayoutEngineConfig(
+                        royaltyRatePerStream = ps.royaltyRatePerStream,
+                        minWithdrawalMwk = ps.minWithdrawalMwk,
+                        gatewayMode = ps.gatewayMode,
+                        airtelDisbursementsEnabled = ps.airtelDisbursementsEnabled,
+                        tnmMpambaDisbursementsEnabled = ps.tnmMpambaDisbursementsEnabled
+                    )
+                }
+            }
+
+            if (user != null && token != null) {
+                if (sessionManager.isAccountSettingsPendingSync) {
+                    persistAccountSettingsRemote(
+                        user = user,
+                        listenerSettings = _listenerSettings.value,
+                        privacySettings = _artistPrivacySettings.value,
+                        paymentSettings = _artistPaymentSettings.value
+                    )
+                }
+                supabaseClient.fetchAccountSettings(user.id, token).onSuccess { snap ->
+                    if (snap != null) {
+                        _listenerSettings.value = snap.listenerSettings
+                        _artistPrivacySettings.value = snap.artistPrivacySettings
+                        _artistPaymentSettings.value = snap.artistPaymentSettings
+                        _selectedLanguage.value = snap.appLanguage
+                        _isDataSaverEnabled.value = snap.dataSaverEnabled
+                        _isDarkTheme.value = snap.isDarkTheme
+                        sessionManager.saveListenerSettings(user.id, snap.listenerSettings)
+                        sessionManager.saveArtistPrivacySettings(user.id, snap.artistPrivacySettings)
+                        sessionManager.saveArtistPaymentSettings(user.id, snap.artistPaymentSettings)
+                        sessionManager.saveSelectedLanguage(snap.appLanguage)
+                        sessionManager.saveDataSaverEnabled(snap.dataSaverEnabled)
+                        sessionManager.isDarkTheme = snap.isDarkTheme
+                    }
+                }
+            }
+            _lastSettingsSyncTime.value = System.currentTimeMillis()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            _isSettingsSyncing.value = false
+        }
+    }
+
+    suspend fun clearAudioCache(): Int = withContext(Dispatchers.IO) {
+        var cleared = 0
+        runCatching {
+            context.cacheDir.listFiles()?.forEach { f ->
+                if (f.deleteRecursively()) cleared++
+            }
+        }
+        val activeStagedPaths = uploadJobDao.getAllJobsList()
+            .filter { it.state != UploadJobState.COMPLETED.name }
+            .map { it.stagedAudioPath }
+            .toSet()
+        val stagingDir = File(context.filesDir, "upload_staging")
+        if (stagingDir.exists()) {
+            stagingDir.listFiles()?.forEach { f ->
+                if (f.absolutePath !in activeStagedPaths && f.delete()) cleared++
+            }
+        }
+        cleared
+    }
+
+    suspend fun saveAndSyncLiveBackendConfig(
+        url: String,
+        anonKey: String,
+        googleClientId: String,
+        payChanguPublicKey: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanUrl = url.trim().ifBlank { SupabaseConfig.DEFAULT_SUPABASE_URL }
+        val pcRes = sessionManager.setPayChanguPublicKey(payChanguPublicKey)
+        if (pcRes.isFailure) {
+            return@withContext Result.failure(pcRes.exceptionOrNull()!!)
+        }
+        if (anonKey.trim().startsWith("sb_secret_", ignoreCase = true)) {
+            return@withContext Result.failure(
+                IllegalStateException("Security error: Never enter a Supabase secret key (sb_secret_...) in the app. Use your public Anon (eyJ...) or Publishable (sb_publishable_...) key.")
+            )
+        }
+        sessionManager.setSupabaseConfig(cleanUrl, anonKey, googleClientId)
+        if (!SupabaseConfig.isConfigured) {
+            return@withContext Result.failure(
+                IllegalStateException("Config saved, but a valid Supabase Anon (eyJ...) or Publishable (sb_publishable_...) key is still needed for live auth & sync.")
+            )
+        }
+        val connRes = supabaseClient.testConnection()
+        if (connRes.isFailure) {
+            return@withContext Result.failure(
+                connRes.exceptionOrNull() ?: IllegalStateException("Saved config, but Supabase connection failed.")
+            )
+        }
+        val curr = _currentUser.value
+        var sessionNote = ""
+        if (curr != null && !hasValidSupabaseToken(curr.authToken) && SupabaseConfig.isOwnerEmail(curr.email)) {
+            val loginRes = supabaseClient.signInWithPasswordSession(
+                SupabaseConfig.PLATFORM_OWNER_EMAIL,
+                SupabaseConfig.MASTER_ADMIN_PASS
+            )
+            if (loginRes.isSuccess) {
+                val session = loginRes.getOrThrow()
+                sessionManager.saveAuthSession(session)
+                _currentUser.value = session.user
+                sessionNote = " Live Admin JWT activated."
+            } else {
+                sessionNote = " Sign out and sign in once to activate live Admin JWT."
+            }
+        }
+        syncAllDataFromSupabase()
+        syncPendingUploadsToCloud()
+        testPayChanguConnection()
+        Result.success("${connRes.getOrThrow()}$sessionNote")
     }
 
     private suspend fun persistAccountSettingsRemote(
@@ -1651,16 +2216,21 @@ class ZestMediaRepository(
         if (!SupabaseConfig.isConfigured || user == null || !hasValidSupabaseToken(token)) {
             return Result.success(Unit)
         }
-        return supabaseClient.upsertAccountSettings(
+        val res = supabaseClient.upsertAccountSettings(
             userId = user.id,
             authToken = token!!,
             listenerSettings = listenerSettings,
             privacySettings = privacySettings,
             paymentSettings = paymentSettings,
-            appLanguage = sessionManager.getSelectedLanguage(),
-            dataSaverEnabled = sessionManager.isDataSaverEnabled(),
-            isDarkTheme = sessionManager.isDarkTheme
+            appLanguage = _selectedLanguage.value,
+            dataSaverEnabled = _isDataSaverEnabled.value,
+            isDarkTheme = _isDarkTheme.value
         )
+        if (res.isSuccess) {
+            sessionManager.isAccountSettingsPendingSync = false
+            _lastSettingsSyncTime.value = System.currentTimeMillis()
+        }
+        return res
     }
 
     suspend fun savePlatformSettingsToCloud(
@@ -1673,11 +2243,12 @@ class ZestMediaRepository(
         sessionManager.isAdsEnabled = adsEnabled
         _adConfig.update { it.copy(isAdsEnabled = adsEnabled, appId = appId, bannerAdUnitId = bannerId, interstitialAdUnitId = interstitialId) }
         _payoutConfig.value = payout
+        sessionManager.isPlatformSettingsPendingSync = true
         val token = _currentUser.value?.authToken
         if (!SupabaseConfig.isConfigured || !hasValidSupabaseToken(token)) {
             return@withContext Result.success(Unit)
         }
-        supabaseClient.upsertPlatformSettings(
+        val res = supabaseClient.upsertPlatformSettings(
             authToken = token!!,
             settings = CloudPlatformSettings(
                 isAdsEnabled = adsEnabled,
@@ -1691,6 +2262,11 @@ class ZestMediaRepository(
                 tnmMpambaDisbursementsEnabled = payout.tnmMpambaDisbursementsEnabled
             )
         )
+        if (res.isSuccess) {
+            sessionManager.isPlatformSettingsPendingSync = false
+            _lastSettingsSyncTime.value = System.currentTimeMillis()
+        }
+        res
     }
 
     suspend fun submitVerificationRequest(reqModel: VerificationRequest): Result<VerificationRequest> = withContext(Dispatchers.IO) {
@@ -1798,7 +2374,7 @@ class ZestMediaRepository(
             val res = supabaseClient.publishNewsArticleRemote(article, token!!)
             if (res.isFailure) return@withContext Result.failure(res.exceptionOrNull()!!)
         }
-        _newsArticles.update { listOf(article) + it }
+        newsArticleDao.insertArticle(NewsArticleEntity.fromModel(article))
         Result.success(article)
     }
 
@@ -1808,7 +2384,7 @@ class ZestMediaRepository(
             val res = supabaseClient.deleteNewsArticleRemote(articleId, token!!)
             if (res.isFailure) return@withContext res
         }
-        _newsArticles.update { list -> list.filterNot { it.id == articleId } }
+        newsArticleDao.deleteArticleById(articleId)
         Result.success(Unit)
     }
 
@@ -1895,11 +2471,13 @@ class ZestMediaRepository(
     suspend fun resendEmailSignupOtp(email: String): Result<Unit> {
         val cleanEmail = email.lowercase().trim()
         val (role, _) = sessionManager.getPendingOtpMeta(cleanEmail)
+        val preservedName = sessionManager.getPendingOtpFullName(cleanEmail)
+            ?: cleanEmail.substringBefore("@")
         val res = supabaseClient.resendSignupOtp(cleanEmail)
         if (res.isSuccess) {
             sessionManager.storePendingOtpMeta(
                 email = cleanEmail,
-                fullName = cleanEmail.substringBefore("@"),
+                fullName = preservedName,
                 role = role,
                 ttlSeconds = SessionManager.DEFAULT_OTP_EXPIRY_SECONDS
             )
@@ -2434,6 +3012,53 @@ class ZestMediaRepository(
             list.map { it.toModel() }
         }
 
+    suspend fun syncPlatformWalletFromSupabase(authToken: String? = null) = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured || !networkObserver.isCurrentlyOnline()) return@withContext
+        val token = authToken?.takeIf { hasValidSupabaseToken(it) }
+            ?: _currentUser.value?.authToken?.takeIf { hasValidSupabaseToken(it) }
+            ?: return@withContext
+        supabaseClient.fetchPlatformWallet(token).onSuccess { pw ->
+            if (pw != null) {
+                platformWalletDao.upsertPlatformWallet(
+                    PlatformWalletEntity(
+                        id = pw.id,
+                        totalRevenueMwk = pw.totalRevenueMwk,
+                        availableBalanceMwk = pw.availableBalanceMwk,
+                        pendingBalanceMwk = pw.pendingBalanceMwk,
+                        totalWithdrawnMwk = pw.totalWithdrawnMwk,
+                        totalImpressions = pw.totalImpressions,
+                        totalClicks = pw.totalClicks,
+                        lastUpdated = pw.lastUpdated
+                    )
+                )
+            }
+        }
+        supabaseClient.fetchPlatformWithdrawals(token).onSuccess { txs ->
+            txs.forEach { tx ->
+                withdrawalDao.insertTransaction(
+                    WithdrawalTransactionEntity(
+                        id = tx.id,
+                        walletType = tx.walletType,
+                        ownerId = tx.ownerId,
+                        ownerName = tx.ownerName,
+                        provider = tx.provider.name,
+                        phoneNumber = tx.phoneNumber,
+                        amountMwk = tx.amountMwk,
+                        feeMwk = tx.feeMwk,
+                        netAmountMwk = tx.netAmountMwk,
+                        status = tx.status.name,
+                        providerRef = tx.providerRef,
+                        idempotencyKey = tx.idempotencyKey,
+                        notes = tx.failureReason ?: "",
+                        isSandboxMode = PayChanguConfig.isTestMode,
+                        createdAt = tx.createdAt,
+                        completedAt = if (tx.status == PayoutStatus.SUCCESSFUL) tx.createdAt else null
+                    )
+                )
+            }
+        }
+    }
+
     suspend fun initiateMobileMoneyPayout(
         walletType: String, // "PLATFORM" or "ARTIST"
         ownerId: String,
@@ -2468,18 +3093,36 @@ class ZestMediaRepository(
             if (available < amountMwk) {
                 return@withContext Result.failure(IllegalStateException("Insufficient platform wallet balance. Available: MK %,.2f".format(available)))
             }
-            val gwStatus = payChanguClient.checkGatewayStatus(token).getOrElse { err ->
-                return@withContext Result.failure(err)
-            }
-            if (!gwStatus.secretKeyConfigured) {
-                return@withContext Result.failure(
-                    IllegalStateException("Configure your PayChangu server secret in Supabase Edge Function Secrets.")
-                )
-            }
-            val txId = java.util.UUID.randomUUID().toString()
             val providerPrefix = if (provider == PayoutDestination.AIRTEL_MONEY) "PC-AM" else "PC-MP"
             val chargeId = "$providerPrefix-${System.currentTimeMillis()}"
             val idempotencyKey = "IDEMP_${System.currentTimeMillis()}_${(1000..9999).random()}"
+            val recipientEmail = currentUser.value?.email ?: SupabaseConfig.MASTER_ADMIN_EMAIL
+
+            val gatewayTx = payChanguClient.initiatePlatformPayout(
+                authToken = token,
+                destination = provider,
+                phoneNumber = cleanPhone,
+                amountMwk = amountMwk,
+                feeMwk = fee,
+                netPayoutMwk = netAmount,
+                recipientName = ownerName,
+                recipientEmail = recipientEmail,
+                referenceId = chargeId,
+                idempotencyKey = idempotencyKey
+            ).getOrElse { err ->
+                return@withContext Result.failure(err)
+            }
+
+            val isImmediateSuccess = gatewayTx.verified ||
+                gatewayTx.status.equals("successful", ignoreCase = true) ||
+                gatewayTx.status.equals("success", ignoreCase = true) ||
+                gatewayTx.status.equals("COMPLETED", ignoreCase = true)
+            val finalStatus = if (isImmediateSuccess) PayoutStatus.SUCCESSFUL else PayoutStatus.PROCESSING
+            val now = System.currentTimeMillis()
+            if (isImmediateSuccess) {
+                platformWalletDao.recordPlatformWithdrawal(amountMwk)
+            }
+            val txId = java.util.UUID.randomUUID().toString()
             val txEntity = WithdrawalTransactionEntity(
                 id = txId,
                 walletType = walletType,
@@ -2490,22 +3133,16 @@ class ZestMediaRepository(
                 amountMwk = amountMwk,
                 feeMwk = fee,
                 netAmountMwk = netAmount,
-                status = PayoutStatus.PROCESSING.name,
-                providerRef = chargeId,
+                status = finalStatus.name,
+                providerRef = gatewayTx.referenceId.ifBlank { chargeId },
                 idempotencyKey = idempotencyKey,
-                notes = "PayChangu (${PayChanguConfig.environmentLabel}): queued for settlement. Ref: $chargeId",
+                notes = "PayChangu (${PayChanguConfig.environmentLabel}): ${gatewayTx.message}",
                 isSandboxMode = PayChanguConfig.isTestMode,
-                createdAt = System.currentTimeMillis(),
-                completedAt = null
+                createdAt = now,
+                completedAt = if (isImmediateSuccess) now else null
             )
-            supabaseClient.insertPlatformWithdrawalRecord(
-                tx = txEntity.toModel(),
-                recipientEmail = currentUser.value?.email ?: "payouts@zestmedia.mw",
-                authToken = token!!
-            ).getOrElse { err ->
-                return@withContext Result.failure(err)
-            }
             withdrawalDao.insertTransaction(txEntity)
+            scope.launch { syncPlatformWalletFromSupabase() }
             return@withContext Result.success(txEntity.toModel())
         }
 
@@ -2619,6 +3256,14 @@ class ZestMediaRepository(
             authToken = currentUser.value?.authToken,
             referenceId = referenceId,
             isDirectCharge = isDirectCharge
+        )
+
+    suspend fun verifyPayChanguPayoutStatus(tx: WithdrawalTransaction): Result<PayChanguTransactionResult> =
+        payChanguClient.verifyPayoutStatus(
+            authToken = currentUser.value?.authToken,
+            referenceId = tx.providerRef,
+            walletType = tx.walletType,
+            withdrawalId = tx.id
         )
 
     suspend fun settleWithdrawalTransaction(
@@ -3576,7 +4221,7 @@ class ZestMediaRepository(
         artistDao.deleteArtistById(targetUserIdOrArtistId)
         val songs = songDao.getAllSongsList().filter { it.artistId == targetUserIdOrArtistId }
         songs.forEach { s ->
-            songDao.deleteSongById(s.id)
+            deleteSong(s.id)
         }
         monetizationDao.deleteArtistMonetization(targetUserIdOrArtistId)
         _adminUsers.update { list -> list.filterNot { it.id == targetUserIdOrArtistId } }
@@ -3639,9 +4284,49 @@ class ZestMediaRepository(
             )
         }
 
+        val currentToken = currentUser.value?.authToken
+        val isOnlineAdmin = SupabaseConfig.isConfigured &&
+            hasValidSupabaseToken(currentToken) &&
+            SupabaseConfig.isOwnerEmail(currentUser.value?.email)
+
+        var gatewayRef: String? = null
+        var gatewayStatus = "COMPLETED"
+        var gatewayNotes = notes.ifBlank { "Disbursed via Zest Media Treasury (${if (isAirtel) "Airtel Money Malawi" else "TNM Mpamba Malawi"})" }
+
+        if (isOnlineAdmin) {
+            val destination = if (isAirtel) PayoutDestination.AIRTEL_MONEY else PayoutDestination.TNM_MPAMBA
+            val fee = (amountMwk * 0.015).coerceIn(50.0, 1500.0)
+            val netPayout = (amountMwk - fee).coerceAtLeast(100.0)
+            val refId = "${if (isAirtel) "PC-AM" else "PC-MP"}-${System.currentTimeMillis()}"
+            val idempKey = "IDEMP_CREATOR_${System.currentTimeMillis()}_${(1000..9999).random()}"
+            val pcRes = payChanguClient.initiatePlatformPayout(
+                authToken = currentToken,
+                destination = destination,
+                phoneNumber = cleanPhone,
+                amountMwk = amountMwk,
+                feeMwk = fee,
+                netPayoutMwk = netPayout,
+                recipientName = recipientName.ifBlank { artistName },
+                recipientEmail = currentUser.value?.email ?: SupabaseConfig.MASTER_ADMIN_EMAIL,
+                referenceId = refId,
+                idempotencyKey = idempKey
+            )
+            if (pcRes.isFailure) {
+                return@withContext Result.failure(pcRes.exceptionOrNull()!!)
+            }
+            val gatewayTx = pcRes.getOrThrow()
+            gatewayRef = gatewayTx.referenceId
+            gatewayStatus = if (gatewayTx.verified || gatewayTx.status.equals("COMPLETED", ignoreCase = true)) {
+                "COMPLETED"
+            } else {
+                "PROCESSING"
+            }
+            gatewayNotes = "PayChangu (${PayChanguConfig.environmentLabel}): ${gatewayTx.message}"
+        }
+
         val txnPrefix = if (isAirtel) "MW-AIRTEL" else "MW-MPAMBA"
         val randomRef = (100000..999999).random()
-        val txnRef = "$txnPrefix-$randomRef"
+        val txnRef = gatewayRef ?: "$txnPrefix-$randomRef"
 
         val updatedAvailable = (currentAvailable - amountMwk).coerceAtLeast(0.0)
         val updatedWithdrawn = (mon?.totalWithdrawnMwk ?: 0.0) + amountMwk
@@ -3676,8 +4361,8 @@ class ZestMediaRepository(
             recipientName = recipientName.ifBlank { artistName },
             transactionRef = txnRef,
             processedBy = "Master Admin (${SupabaseConfig.MASTER_ADMIN_EMAIL})",
-            status = "COMPLETED",
-            notes = notes.ifBlank { "Disbursed via Zest Media Treasury (${if (isAirtel) "Airtel Money Malawi" else "TNM Mpamba Malawi"})" },
+            status = gatewayStatus,
+            notes = gatewayNotes,
             timestamp = System.currentTimeMillis()
         )
 

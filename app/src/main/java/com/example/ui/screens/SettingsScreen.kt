@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.PayoutMethod
 import com.example.data.model.User
 import com.example.data.model.UserRole
+import com.example.data.paychangu.PayChanguConfig
 import com.example.data.supabase.SupabaseConfig
 import com.example.ui.components.EditProfileDialog
 import com.example.ui.components.ReportToAdminDialog
@@ -35,6 +36,9 @@ import com.example.ui.theme.ZestGold
 import com.example.ui.theme.ZestOrange
 import com.example.viewmodel.Screen
 import com.example.viewmodel.ZestViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,8 +47,15 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val user by viewModel.currentUser.collectAsState()
+    val isOnline by viewModel.isOnline.collectAsState()
+    val isSettingsSyncing by viewModel.isSettingsSyncing.collectAsState()
+    val lastSettingsSyncTime by viewModel.lastSettingsSyncTime.collectAsState()
     val isOwner = viewModel.isPlatformOwner(user)
     val isArtist = user != null && (user?.isArtist == true || user?.role == UserRole.ARTIST) && !isOwner
+
+    LaunchedEffect(user?.id) {
+        viewModel.refreshLiveSettingsFromCloud(showConfirmation = false)
+    }
 
     Scaffold(
         topBar = {
@@ -65,6 +76,19 @@ fun SettingsScreen(
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
+                actions = {
+                    IconButton(
+                        onClick = { viewModel.refreshLiveSettingsFromCloud(showConfirmation = true) },
+                        enabled = !isSettingsSyncing,
+                        modifier = Modifier.testTag("settings_sync_now_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Sync,
+                            contentDescription = "Sync Settings Live",
+                            tint = if (SupabaseConfig.isConfigured && isOnline) NeonEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     titleContentColor = MaterialTheme.colorScheme.onBackground
@@ -73,10 +97,88 @@ fun SettingsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        when {
-            isOwner -> MasterAdminSettingsPanel(viewModel = viewModel, user = user, modifier = modifier.padding(innerPadding))
-            isArtist -> ArtistSettingsPanel(viewModel = viewModel, user = user, modifier = modifier.padding(innerPadding))
-            else -> ListenerSettingsPanel(viewModel = viewModel, user = user, modifier = modifier.padding(innerPadding))
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            LiveSettingsSyncBanner(
+                isLiveConfigured = SupabaseConfig.isConfigured,
+                isOnline = isOnline,
+                isSyncing = isSettingsSyncing,
+                lastSyncedAt = lastSettingsSyncTime,
+                onSyncClick = { viewModel.refreshLiveSettingsFromCloud(showConfirmation = true) }
+            )
+            when {
+                isOwner -> MasterAdminSettingsPanel(viewModel = viewModel, user = user, modifier = Modifier.weight(1f))
+                isArtist -> ArtistSettingsPanel(viewModel = viewModel, user = user, modifier = Modifier.weight(1f))
+                else -> ListenerSettingsPanel(viewModel = viewModel, user = user, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveSettingsSyncBanner(
+    isLiveConfigured: Boolean,
+    isOnline: Boolean,
+    isSyncing: Boolean,
+    lastSyncedAt: Long?,
+    onSyncClick: () -> Unit
+) {
+    val isLive = isLiveConfigured && isOnline
+    val statusColor = when {
+        isSyncing -> ElectricCyan
+        isLive -> NeonEmerald
+        else -> ZestGold
+    }
+    val timeLabel = remember(lastSyncedAt) {
+        if (lastSyncedAt == null) "Ready"
+        else SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(lastSyncedAt))
+    }
+
+    Surface(
+        color = statusColor.copy(alpha = 0.12f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .testTag("live_settings_sync_banner"),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(statusColor)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = when {
+                        isSyncing -> "Syncing live settings with Supabase..."
+                        isLive -> "Live Cloud Sync Active • Updated $timeLabel"
+                        !isLiveConfigured -> "Local Persistence Active • Configure Supabase Live to sync"
+                        else -> "Offline Cache Active • Auto-syncs when reconnected"
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor
+                )
+            }
+            TextButton(
+                onClick = onSyncClick,
+                enabled = !isSyncing,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(if (isSyncing) "Syncing" else "Sync Now", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = statusColor)
+            }
         }
     }
 }
@@ -241,8 +343,8 @@ private fun ListenerSettingsPanel(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
             OutlinedButton(
-                onClick = { viewModel.showToast("Offline audio cache cleared successfully.") },
-                modifier = Modifier.fillMaxWidth(),
+                onClick = { viewModel.clearAudioCache() },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("clear_audio_cache_btn"),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -350,7 +452,7 @@ private fun ListenerSettingsPanel(
             }
         }
         Text(
-            text = "Zest Media Malawi • Version 2.3 (Build 5)",
+            text = "Zest Media Malawi • Version 2.6 (Build 8)",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -371,6 +473,8 @@ private fun ArtistSettingsPanel(
     val artistPaymentSettings by viewModel.artistPaymentSettings.collectAsState()
     val artistPrivacy by viewModel.artistPrivacySettings.collectAsState()
     val isDarkTheme by viewModel.isDarkTheme.collectAsState()
+    val selectedLanguage by viewModel.selectedLanguage.collectAsState()
+    val isDataSaver by viewModel.isDataSaverEnabled.collectAsState()
 
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -488,9 +592,9 @@ private fun ArtistSettingsPanel(
 
             SettingsActionRow(
                 icon = Icons.Default.AccountBalanceWallet,
-                title = "Withdrawal Settings & Balances",
-                subtitle = "Minimum disbursement: MK 2,000 • Auto-settlement",
-                onClick = { viewModel.navigateTo(Screen.Insights) }
+                title = "PayChangu Withdrawal Section & Balances",
+                subtitle = "Withdraw earnings via PayChangu (Airtel Money & TNM Mpamba)",
+                onClick = { viewModel.navigateTo(Screen.CreatorEarnings(user?.id)) }
             )
         }
 
@@ -538,6 +642,43 @@ private fun ArtistSettingsPanel(
                 onCheckedChange = {
                     viewModel.updateArtistPrivacySettings(notifyRoyaltyPayouts = it)
                 }
+            )
+        }
+
+        // Display Theme, Language & Data Saver (Live Cloud Synced)
+        SettingsCard(title = "Display Theme, Language & Data") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (isDarkTheme) Icons.Default.DarkMode else Icons.Default.LightMode, contentDescription = null, tint = if (isDarkTheme) ElectricCyan else ZestGold)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text("Dark / Light Theme", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                        Text(if (isDarkTheme) "Dark theme active" else "Light theme active", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Switch(checked = isDarkTheme, onCheckedChange = { viewModel.toggleTheme() })
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            Text("App Language", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("English", "Chichewa", "Tumbuka").forEach { lang ->
+                    FilterChip(
+                        selected = selectedLanguage == lang,
+                        onClick = { viewModel.setAppLanguage(lang) },
+                        label = { Text(lang, fontSize = 11.sp) }
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            SettingsToggleRow(
+                title = "Data Saver Mode",
+                subtitle = "Stream in lower bandwidth for mobile bundles",
+                checked = isDataSaver,
+                onCheckedChange = { viewModel.toggleDataSaver() }
             )
         }
 
@@ -590,7 +731,7 @@ private fun ArtistSettingsPanel(
             }
         }
         Text(
-            text = "Zest Media Malawi • Version 2.3 (Build 5)",
+            text = "Zest Media Malawi • Version 2.6 (Build 8)",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -610,12 +751,15 @@ private fun MasterAdminSettingsPanel(
 ) {
     val adConfig by viewModel.adConfig.collectAsState()
     val payoutConfig by viewModel.payoutConfig.collectAsState()
+    val platformWallet by viewModel.platformWallet.collectAsState()
     val adminUsers by viewModel.adminUsers.collectAsState()
     val artists by viewModel.artists.collectAsState()
     val approvedSongs by viewModel.approvedSongs.collectAsState()
     val isDarkTheme by viewModel.isDarkTheme.collectAsState()
 
     var showPasswordDialog by remember { mutableStateOf(false) }
+    var showAdMobDialog by remember { mutableStateOf(false) }
+    var showRoyaltyDialog by remember { mutableStateOf(false) }
 
     if (showPasswordDialog) {
         ChangePasswordDialog(
@@ -624,6 +768,30 @@ private fun MasterAdminSettingsPanel(
                 viewModel.changeUserPassword(oldP, newP) { success, _ ->
                     if (success) showPasswordDialog = false
                 }
+            }
+        )
+    }
+
+    if (showAdMobDialog) {
+        EditAdMobConfigDialog(
+            currentAppId = adConfig.appId,
+            currentBannerId = adConfig.bannerAdUnitId,
+            onDismiss = { showAdMobDialog = false },
+            onSave = { appId, bannerId ->
+                viewModel.updateAdMobCredentials(appId, bannerId)
+                showAdMobDialog = false
+            }
+        )
+    }
+
+    if (showRoyaltyDialog) {
+        EditRoyaltyConfigDialog(
+            currentRate = payoutConfig.royaltyRatePerStream,
+            currentMinWithdrawal = payoutConfig.minWithdrawalMwk,
+            onDismiss = { showRoyaltyDialog = false },
+            onSave = { rate, minW ->
+                viewModel.adminUpdateRoyaltySettings(rate, minW)
+                showRoyaltyDialog = false
             }
         )
     }
@@ -647,7 +815,7 @@ private fun MasterAdminSettingsPanel(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text("Superadmin Management Console", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text("17 Platform Control & Governance Modules Active", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("17 Live Cloud-Synced Control Modules Active", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -657,11 +825,76 @@ private fun MasterAdminSettingsPanel(
             onClick = { viewModel.navigateTo(Screen.AdminDashboard) },
             colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
             Icon(Icons.Default.Dashboard, contentDescription = null, tint = Color.Black)
             Spacer(modifier = Modifier.width(8.dp))
             Text("Open Interactive Admin Dashboard", color = Color.Black, fontWeight = FontWeight.Bold)
+        }
+
+        // PayChangu Withdrawal Section Card
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, NeonEmerald.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth().testTag("settings_paychangu_withdrawal_card")
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("PayChangu Withdrawal Section", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(PayChanguConfig.environmentLabel, fontSize = 11.sp, color = ElectricCyan)
+                    }
+                    Surface(shape = RoundedCornerShape(6.dp), color = NeonEmerald.copy(alpha = 0.18f)) {
+                        Text(
+                            text = if (PayChanguConfig.isConfigured) "ACTIVE" else "ADD PUBLIC KEY",
+                            color = if (PayChanguConfig.isConfigured) NeonEmerald else ZestGold,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "Withdrawable Platform Balance: MK %,.2f".format(platformWallet.availableBalanceMwk),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp,
+                    color = NeonEmerald
+                )
+                Button(
+                    onClick = { viewModel.navigateTo(Screen.PlatformRevenue) },
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_paychangu_withdraw_btn")
+                ) {
+                    Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = Color.Black)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Withdraw Revenue via PayChangu", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Display Theme Toggle (Live Synced)
+        SettingsCard(title = "Display Theme") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (isDarkTheme) Icons.Default.DarkMode else Icons.Default.LightMode, contentDescription = null, tint = if (isDarkTheme) ElectricCyan else ZestGold)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text("Dark / Light Theme", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                        Text(if (isDarkTheme) "Dark theme active" else "Light theme active", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Switch(checked = isDarkTheme, onCheckedChange = { viewModel.toggleTheme() })
+            }
         }
 
         // ================================================================
@@ -671,7 +904,7 @@ private fun MasterAdminSettingsPanel(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
                     Text("Zest Media Malawi Engine", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("Version 2.3 (Build 5) • Supabase Cloud Backend", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Version 2.6 (Build 8) • Supabase Cloud Backend", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Surface(shape = RoundedCornerShape(6.dp), color = NeonEmerald.copy(alpha = 0.2f)) {
                     Text("HEALTHY", color = NeonEmerald, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
@@ -749,9 +982,16 @@ private fun MasterAdminSettingsPanel(
         // 7. ADMOB CONFIGURATION
         // ================================================================
         SettingsCard(title = "7. AdMob Configuration") {
-            Text("App ID: ${adConfig.appId.take(28)}...", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Banner Unit ID: ${adConfig.bannerAdUnitId.take(28)}...", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("App ID: ${adConfig.appId}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Banner Unit ID: ${adConfig.bannerAdUnitId}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Strict Safe Ad Filter: Enforced (G-Rated, zero adult content)", fontSize = 11.sp, color = NeonEmerald)
+            OutlinedButton(
+                onClick = { showAdMobDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text("Edit Live AdMob Credentials", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
         }
 
         // ================================================================
@@ -759,7 +999,7 @@ private fun MasterAdminSettingsPanel(
         // ================================================================
         SettingsCard(title = "8. Subscription Management") {
             Text("VIP Ad-Free Pass: MK 2,500 / month", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Text("Monthly recurring subscription via TNM Mpamba & Airtel Money", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Monthly recurring subscription via PayChangu (TNM Mpamba & Airtel Money)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         // ================================================================
@@ -767,56 +1007,88 @@ private fun MasterAdminSettingsPanel(
         // ================================================================
         SettingsCard(title = "9. Artist Royalty Management") {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("Configured Royalty Rate:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("MK %.2f per valid stream".format(payoutConfig.royaltyRatePerStream), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = NeonEmerald)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Configured Royalty Rate & Min Withdrawal:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("MK %.2f / stream • Min MK %,.0f".format(payoutConfig.royaltyRatePerStream, payoutConfig.minWithdrawalMwk), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = NeonEmerald)
                 }
-                OutlinedButton(onClick = { viewModel.adminSetRoyaltyRate(if (payoutConfig.royaltyRatePerStream == 3.50) 4.00 else 3.50) }) {
-                    Text("Toggle Rate", fontSize = 11.sp)
+                OutlinedButton(onClick = { showRoyaltyDialog = true }) {
+                    Text("Configure", fontSize = 11.sp)
                 }
             }
         }
 
         // ================================================================
-        // 10. AIRTEL MONEY INTEGRATION
+        // 10. AIRTEL MONEY INTEGRATION (LIVE TOGGLE)
         // ================================================================
         SettingsCard(title = "10. Airtel Money Integration") {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Airtel Money Malawi B2C", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("Disbursements Switch: Active (099 / 098)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = if (payoutConfig.airtelDisbursementsEnabled) "Disbursements Enabled (099 / 098)" else "Disbursements Paused",
+                        fontSize = 11.sp,
+                        color = if (payoutConfig.airtelDisbursementsEnabled) NeonEmerald else MaterialTheme.colorScheme.error
+                    )
                 }
-                Surface(shape = RoundedCornerShape(4.dp), color = Color(0xFFEF4444).copy(alpha = 0.2f)) {
-                    Text("AIRTEL MW", color = Color(0xFFEF4444), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                }
+                Switch(
+                    checked = payoutConfig.airtelDisbursementsEnabled,
+                    onCheckedChange = { enabled ->
+                        viewModel.adminToggleDisbursementRail(airtelEnabled = enabled)
+                    }
+                )
             }
         }
 
         // ================================================================
-        // 11. TNM MPAMBA INTEGRATION
+        // 11. TNM MPAMBA INTEGRATION (LIVE TOGGLE)
         // ================================================================
         SettingsCard(title = "11. TNM Mpamba Integration") {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("TNM Mpamba Open API", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("Disbursements Switch: Active (088 / 031)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = if (payoutConfig.tnmMpambaDisbursementsEnabled) "Disbursements Enabled (088 / 031)" else "Disbursements Paused",
+                        fontSize = 11.sp,
+                        color = if (payoutConfig.tnmMpambaDisbursementsEnabled) ElectricCyan else MaterialTheme.colorScheme.error
+                    )
                 }
-                Surface(shape = RoundedCornerShape(4.dp), color = ElectricCyan.copy(alpha = 0.2f)) {
-                    Text("TNM MPAMBA", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                }
+                Switch(
+                    checked = payoutConfig.tnmMpambaDisbursementsEnabled,
+                    onCheckedChange = { enabled ->
+                        viewModel.adminToggleDisbursementRail(tnmEnabled = enabled)
+                    }
+                )
             }
         }
 
         // ================================================================
-        // 12. PAYMENT MANAGEMENT
+        // 12. PAYMENT MANAGEMENT (PAYCHANGU)
         // ================================================================
-        SettingsCard(title = "12. Payment Management") {
+        SettingsCard(title = "12. PayChangu Payment Management") {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("Automated Disbursement Engine", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("Mode: ${payoutConfig.gatewayMode}", fontSize = 11.sp, color = ZestGold)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Live Production Disbursements", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Mode: ${payoutConfig.gatewayMode} • ${PayChanguConfig.environmentLabel}", fontSize = 11.sp, color = ZestGold)
                 }
-                Button(onClick = { viewModel.navigateTo(Screen.AdminDashboard) }) {
+                Switch(
+                    checked = payoutConfig.gatewayMode == "PRODUCTION",
+                    onCheckedChange = { isProd ->
+                        viewModel.adminSetPayoutGatewayMode(if (isProd) "PRODUCTION" else "SANDBOX")
+                    }
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { viewModel.navigateTo(Screen.PlatformRevenue) },
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("PayChangu Withdraw", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.navigateTo(Screen.AdminDashboard) },
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text("Review Payouts", fontSize = 11.sp)
                 }
             }
@@ -1073,6 +1345,100 @@ private fun ManageArtistPaymentDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald)
             ) {
                 Text("Save Numbers", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun EditAdMobConfigDialog(
+    currentAppId: String,
+    currentBannerId: String,
+    onDismiss: () -> Unit,
+    onSave: (appId: String, bannerId: String) -> Unit
+) {
+    var appId by remember { mutableStateOf(currentAppId) }
+    var bannerId by remember { mutableStateOf(currentBannerId) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Live AdMob Configuration", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = appId,
+                    onValueChange = { appId = it },
+                    label = { Text("AdMob App ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = bannerId,
+                    onValueChange = { bannerId = it },
+                    label = { Text("Banner Ad Unit ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(appId, bannerId) },
+                colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald)
+            ) {
+                Text("Save Live", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun EditRoyaltyConfigDialog(
+    currentRate: Double,
+    currentMinWithdrawal: Double,
+    onDismiss: () -> Unit,
+    onSave: (rate: Double, minWithdrawal: Double) -> Unit
+) {
+    var rateText by remember { mutableStateOf(currentRate.toString()) }
+    var minText by remember { mutableStateOf(currentMinWithdrawal.toLong().toString()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Live Artist Royalty Settings", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = rateText,
+                    onValueChange = { rateText = it },
+                    label = { Text("Royalty Rate (MWK per stream)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = minText,
+                    onValueChange = { minText = it },
+                    label = { Text("Minimum Withdrawal (MWK)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val r = rateText.toDoubleOrNull() ?: currentRate
+                    val m = minText.toDoubleOrNull() ?: currentMinWithdrawal
+                    onSave(r, m)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ZestOrange)
+            ) {
+                Text("Save Live", color = Color.White, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

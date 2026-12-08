@@ -1,4 +1,4 @@
-name: Build Zest Media Malawi APK
+name: Build Zest Media Malawi APK & Play Store AAB
 
 on:
   workflow_dispatch:
@@ -47,4 +47,57 @@ jobs:
         with:
           name: ZestMedia-Malawi-APK
           path: release/ZestMedia-Malawi.apk
+          if-no-files-found: error
+
+  build-playstore-aab:
+    needs: build-apk
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Play upload keystore secret
+        id: check_signing
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+            echo "KEYSTORE_BASE64 secret not set; skipping signed release AAB build."
+          fi
+
+      - name: Set up JDK 17
+        if: steps.check_signing.outputs.has_signing == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        if: steps.check_signing.outputs.has_signing == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Decode upload keystore and build signed Play Store AAB
+        if: steps.check_signing.outputs.has_signing == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
+          export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
+          gradle :app:bundleRelease --no-daemon
+
+      - name: Upload signed Play Store App Bundle (.aab)
+        if: steps.check_signing.outputs.has_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZestMedia-Malawi-PlayStore-AAB
+          path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error

@@ -142,6 +142,14 @@ data class Song(
         get() = audioObjectPath.isNotBlank() && (audioBucket == "music" || audioBucket == "private-uploads")
 }
 
+data class PlayHistoryItem(
+    val id: String,
+    val song: Song,
+    val playedAt: Long,
+    val playCount: Int = 1,
+    val isPendingSync: Boolean = false
+)
+
 data class UploadJob(
     val id: String,
     val songId: String,

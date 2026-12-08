@@ -60,8 +60,8 @@ fun PlatformRevenueScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Platform Revenue & Payouts", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text("Authorized Master Admin Financial Ledger", fontSize = 11.sp, color = ZestCyan)
+                        Text("PayChangu Withdrawals & Revenue", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("PayChangu Withdrawal Section • Master Admin Ledger", fontSize = 11.sp, color = ZestCyan)
                     }
                 },
                 navigationIcon = {
@@ -147,7 +147,7 @@ fun PlatformRevenueScreen(
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
-                                    Text("Withdrawable Balance", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("PayChangu Withdrawable Balance", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
                                         text = "MK %,.2f".format(platformWallet.availableBalanceMwk),
                                         fontWeight = FontWeight.ExtraBold,
@@ -160,7 +160,8 @@ fun PlatformRevenueScreen(
                             Button(
                                 onClick = { showWithdrawModal = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = ZestOrange),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("paychangu_withdraw_btn")
                             ) {
                                 Icon(Icons.Default.Send, null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -202,7 +203,7 @@ fun PlatformRevenueScreen(
                         1.dp,
                         if (PayChanguConfig.isConfigured) ZestCyan.copy(alpha = 0.35f) else ZestAmber.copy(alpha = 0.4f)
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("paychangu_withdrawal_section")
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
@@ -211,7 +212,7 @@ fun PlatformRevenueScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("PayChangu Payment Gateway", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("PayChangu Withdrawal Gateway", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text(
                                     text = PayChanguConfig.environmentLabel,
                                     fontSize = 11.sp,
@@ -573,7 +574,7 @@ fun MobileMoneyWithdrawDialog(
                     }
                 }
                 Spacer(modifier = Modifier.width(10.dp))
-                Text("Withdraw to Mobile Money", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("PayChangu Withdrawal", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
         },
         text = {
